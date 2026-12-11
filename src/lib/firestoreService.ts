@@ -644,7 +644,7 @@ export async function addReferenceImage(
     caption: string;
     kind: ReferenceKind;
     imageData: string;
-    storageProvider?: 'google_drive' | 'firestore' | 'url';
+    storageProvider?: 'local_device' | 'url' | 'firestore' | 'google_drive';
     driveFileId?: string;
     driveWebViewLink?: string;
     driveFileName?: string;
@@ -654,13 +654,13 @@ export async function addReferenceImage(
   const path = `workspaces/${workspaceId}/references/${refId}`;
   const trimmedData = input.imageData.trim();
   if (trimmedData.length < 5 || trimmedData.length > 140000) {
-    throw new Error('Dung lượng ảnh vượt quá giới hạn cho phép. Hãy tải ảnh lên Google Drive hoặc dán đường dẫn URL.');
+    throw new Error('Dữ liệu ảnh không hợp lệ. Hãy chọn ảnh từ thiết bị hoặc dán đường dẫn URL.');
   }
 
   const resolvedProvider =
     input.storageProvider ||
-    (input.driveFileId
-      ? 'google_drive'
+    (trimmedData.startsWith('localimg://')
+      ? 'local_device'
       : trimmedData.startsWith('http://') || trimmedData.startsWith('https://')
       ? 'url'
       : 'firestore');
@@ -704,9 +704,7 @@ export async function addReferenceImage(
       user,
       input.taskId,
       input.taskTitle || input.characterName || 'Kho ảnh mẫu',
-      resolvedProvider === 'google_drive'
-        ? `Đã lưu ảnh mẫu lên Google Drive (${input.kind === 'wip' ? 'WIP' : input.kind === 'final' ? 'Thành phẩm' : 'Mẫu gốc'})`
-        : `Đã lưu ảnh mẫu (${input.kind === 'wip' ? 'WIP' : input.kind === 'final' ? 'Thành phẩm' : 'Mẫu gốc'})`
+      `Đã lưu ảnh mẫu (${input.kind === 'wip' ? 'WIP' : input.kind === 'final' ? 'Thành phẩm' : 'Mẫu gốc'})`
     );
 
     return refId;

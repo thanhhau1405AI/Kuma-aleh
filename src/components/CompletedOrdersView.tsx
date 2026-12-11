@@ -343,6 +343,7 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({
                       <SafeImage
                         src={task.coverImage}
                         alt={task.title}
+                        compact
                         className="w-full h-full object-cover"
                       />
                     </button>

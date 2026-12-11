@@ -212,7 +212,7 @@ service cloud.firestore {
         && data.caption is string && data.caption.size() <= 240
         && data.kind in ['reference', 'wip', 'final']
         && data.imageData is string && data.imageData.size() >= 5 && data.imageData.size() <= 140000
-        && (!('storageProvider' in data) || data.storageProvider in ['google_drive', 'firestore', 'url'])
+        && (!('storageProvider' in data) || data.storageProvider in ['local_device', 'url', 'firestore', 'google_drive'])
         && (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 128 && (data.driveFileId == '' || data.driveFileId.matches('^[a-zA-Z0-9_\\-]+$'))))
         && (!('driveWebViewLink' in data) || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 500))
         && (!('driveFileName' in data) || (data.driveFileName is string && data.driveFileName.size() <= 200))

@@ -383,7 +383,7 @@
         },
         "storageProvider": {
           "type": "string",
-          "enum": ["google_drive", "firestore", "url"]
+          "enum": ["local_device", "url", "firestore", "google_drive"]
         },
         "driveFileId": {
           "type": "string",

@@ -420,6 +420,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                             <SafeImage
                               src={task.coverImage}
                               alt={task.title}
+                              compact
                               className="w-full h-full object-cover"
                             />
                           </div>

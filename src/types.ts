@@ -100,7 +100,7 @@ export interface CosplayTask {
   updatedAt?: Timestamp | null;
 }
 
-export type ReferenceStorageProvider = 'google_drive' | 'firestore' | 'url';
+export type ReferenceStorageProvider = 'local_device' | 'url' | 'firestore' | 'google_drive';
 
 export interface ReferenceImage {
   id: string;

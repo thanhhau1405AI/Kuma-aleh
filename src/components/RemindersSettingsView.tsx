@@ -1,20 +1,28 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BellRing,
   CheckCircle2,
-  ExternalLink,
+  Download,
+  FileText,
   HardDrive,
   LogOut,
   Moon,
   Share,
   Smartphone,
   Sun,
+  Upload,
 } from 'lucide-react';
 import type { CosplayTask, UserProfile } from '../types';
-import { KUMO_DRIVE_FOLDER_NAME } from '../lib/googleDriveService';
+import {
+  exportLocalImagesBackup,
+  formatBytesVN,
+  getLocalVaultStats,
+  importLocalImagesBackup,
+  subscribeLocalVault,
+  type LocalVaultStats,
+} from '../lib/localImageVault';
 import { formatDateTimeVN, getCountdown } from '../lib/utils';
-import { GoogleDriveConnectButton } from './GoogleDriveConnectButton';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface RemindersSettingsViewProps {
@@ -23,7 +31,6 @@ interface RemindersSettingsViewProps {
   urgentCount: number;
   permission: NotificationPermission | 'unsupported';
   badgeSupported: boolean;
-  driveConnected: boolean;
   nowMs: number;
   onRequestPermission: () => Promise<NotificationPermission | 'unsupported'>;
   onSendTestNotification: () => Promise<boolean>;
@@ -41,7 +48,6 @@ export const RemindersSettingsView: React.FC<RemindersSettingsViewProps> = ({
   urgentCount,
   permission,
   badgeSupported,
-  driveConnected,
   nowMs,
   onRequestPermission,
   onSendTestNotification,
@@ -51,6 +57,17 @@ export const RemindersSettingsView: React.FC<RemindersSettingsViewProps> = ({
   onToast,
 }) => {
   const rememberMeEnabled = localStorage.getItem('kumo_remember_me') !== '0';
+  const [vaultStats, setVaultStats] = useState<LocalVaultStats>({ count: 0, totalBytes: 0 });
+  const [busyTransfer, setBusyTransfer] = useState(false);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const refresh = () => {
+      void getLocalVaultStats().then(setVaultStats);
+    };
+    refresh();
+    return subscribeLocalVault(refresh);
+  }, []);
 
   const permissionLabel =
     permission === 'granted'
@@ -263,6 +280,29 @@ export const RemindersSettingsView: React.FC<RemindersSettingsViewProps> = ({
                 Mẹo thêm: Trong từng đơn wig, nhấn <strong>Thêm vào Lịch iPhone</strong> để tạo báo thức hệ thống của Apple Calendar ngay cả khi không mở mạng.
               </li>
             </ol>
+
+            <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2 min-w-0">
+                <FileText className="w-4 h-4 text-indigo-700 dark:text-indigo-400 mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    Tài liệu hướng dẫn sử dụng nhanh (Word)
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Tóm tắt ngắn gọn cách dùng đơn hàng, lịch Fes, kho ảnh &amp; team.
+                  </p>
+                </div>
+              </div>
+
+              <a
+                href="/Huong_dan_su_dung_Kumo_Atelier.docx"
+                download="Huong_dan_su_dung_Kumo_Atelier.docx"
+                className="min-h-[38px] px-3.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Tải file Word (.docx)</span>
+              </a>
+            </div>
           </div>
 
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-4">
@@ -307,32 +347,59 @@ export const RemindersSettingsView: React.FC<RemindersSettingsViewProps> = ({
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
                   <HardDrive className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-400 shrink-0" />
-                  <span>Google Drive cá nhân (Lưu ảnh mẫu)</span>
+                  <span>Kho ảnh trên thiết bị ({vaultStats.count} ảnh · {formatBytesVN(vaultStats.totalBytes)})</span>
                 </p>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  {driveConnected
-                    ? `Đang kết nối · Thư mục "${KUMO_DRIVE_FOLDER_NAME}"`
-                    : 'Chưa kết nối phiên này · Nhấn kết nối để xem và tải ảnh gốc lên Drive cá nhân'}
+                  Đơn hàng, lịch Fes/Shoot, ghi chú, checklist &amp; đối soát tự động đồng bộ mọi máy qua Google/Firebase. Chỉ ảnh tải từ máy mới cần Sao lưu/Nhập nếu muốn xem trên thiết bị khác.
                 </p>
               </div>
 
-              {driveConnected ? (
-                <a
-                  href="https://drive.google.com/drive/my-drive"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[38px] px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={busyTransfer || vaultStats.count === 0}
+                  onClick={async () => {
+                    setBusyTransfer(true);
+                    try {
+                      const n = await exportLocalImagesBackup();
+                      onToast(`Đã xuất gói sao lưu ${n} ảnh!`);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Không thể xuất sao lưu.');
+                    } finally {
+                      setBusyTransfer(false);
+                    }
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 text-xs font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <span>Mở Drive</span>
-                  <ExternalLink className="w-3.5 h-3.5 text-zinc-500" />
-                </a>
-              ) : (
-                <GoogleDriveConnectButton
-                  compact
-                  onConnected={() => onToast('Đã kết nối Google Drive cá nhân!')}
-                  onError={(msg) => onToast(msg)}
-                />
-              )}
+                  <Download className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>Sao lưu</span>
+                </button>
+                <label className="min-h-[36px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Nhập ảnh</span>
+                  <input
+                    ref={importFileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    disabled={busyTransfer}
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      setBusyTransfer(true);
+                      try {
+                        const n = await importLocalImagesBackup(f);
+                        onToast(`Đã khôi phục ${n} ảnh vào máy này!`);
+                      } catch (err) {
+                        onToast(err instanceof Error ? err.message : 'Không thể nhập sao lưu.');
+                      } finally {
+                        setBusyTransfer(false);
+                        if (importFileRef.current) importFileRef.current.value = '';
+                      }
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
             </div>
 
             <div className="pt-4 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

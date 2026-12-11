@@ -44,7 +44,6 @@ import {
   toLocalDateTimeInput,
 } from '../lib/utils';
 
-import { GoogleDriveConnectButton } from './GoogleDriveConnectButton';
 import { SafeImage } from './SafeImage';
 
 interface CreateOrderWizardProps {
@@ -54,8 +53,7 @@ interface CreateOrderWizardProps {
   currentUserUid: string;
   currentUserName: string;
   defaultReminderHours: number;
-  driveConnected?: boolean;
-  onUploadCoverToDrive?: (file: File, label?: string) => Promise<string>;
+  onUploadCoverToLocal?: (file: File) => Promise<string>;
   onCancel: () => void;
   onSwitchToEvents?: () => void;
   onSubmit: (data: CreateTaskInput) => Promise<void>;
@@ -81,8 +79,7 @@ export const CreateOrderWizard: React.FC<CreateOrderWizardProps> = ({
   currentUserUid,
   currentUserName,
   defaultReminderHours,
-  driveConnected = false,
-  onUploadCoverToDrive,
+  onUploadCoverToLocal,
   onCancel,
   onSwitchToEvents,
   onSubmit,
@@ -148,15 +145,14 @@ export const CreateOrderWizard: React.FC<CreateOrderWizardProps> = ({
 
   const handleCoverFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !onUploadCoverToDrive) return;
+    if (!file || !onUploadCoverToLocal) return;
     setUploadingCover(true);
     setError(null);
     try {
-      const label = characterName.trim() || title.trim() || 'cover';
-      const driveUri = await onUploadCoverToDrive(file, `Cover - ${label}`);
-      setCoverImage(driveUri);
+      const localUri = await onUploadCoverToLocal(file);
+      setCoverImage(localUri);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể tải ảnh bìa lên Google Drive.');
+      setError(err instanceof Error ? err.message : 'Không thể lưu ảnh bìa lên thiết bị.');
     } finally {
       setUploadingCover(false);
       if (coverFileRef.current) coverFileRef.current.value = '';
@@ -682,7 +678,7 @@ export const CreateOrderWizard: React.FC<CreateOrderWizardProps> = ({
 
             <div className="space-y-2.5">
               <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                Ảnh bìa đại diện (lưu lên Google Drive cá nhân hoặc dán link — tùy chọn)
+                Ảnh bìa đại diện (chọn từ máy/iPhone hoặc dán link — tùy chọn)
               </label>
 
               <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
@@ -691,35 +687,28 @@ export const CreateOrderWizard: React.FC<CreateOrderWizardProps> = ({
                   maxLength={500}
                   value={coverImage}
                   onChange={(e) => setCoverImage(e.target.value)}
-                  placeholder="https://... hoặc tải trực tiếp từ máy lên Google Drive"
+                  placeholder="https://... hoặc bấm Chọn từ máy"
                   className="flex-1 min-h-[44px] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 text-sm text-zinc-900 dark:text-zinc-100"
                 />
 
-                {onUploadCoverToDrive &&
-                  (driveConnected ? (
-                    <label className="min-h-[44px] px-4 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0">
-                      {uploadingCover ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Upload className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      )}
-                      <span>{uploadingCover ? 'Đang tải...' : 'Tải lên Drive'}</span>
-                      <input
-                        ref={coverFileRef}
-                        type="file"
-                        accept="image/*"
-                        disabled={uploadingCover}
-                        onChange={(e) => void handleCoverFileChange(e)}
-                        className="sr-only"
-                      />
-                    </label>
-                  ) : (
-                    <GoogleDriveConnectButton
-                      compact
-                      label="Kết nối Drive để tải ảnh"
-                      onError={(msg) => setError(msg)}
+                {onUploadCoverToLocal && (
+                  <label className="min-h-[44px] px-4 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0">
+                    {uploadingCover ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    )}
+                    <span>{uploadingCover ? 'Đang lưu...' : 'Chọn từ máy'}</span>
+                    <input
+                      ref={coverFileRef}
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingCover}
+                      onChange={(e) => void handleCoverFileChange(e)}
+                      className="sr-only"
                     />
-                  ))}
+                  </label>
+                )}
               </div>
 
               {coverImage && (
@@ -728,13 +717,14 @@ export const CreateOrderWizard: React.FC<CreateOrderWizardProps> = ({
                     <SafeImage
                       src={coverImage}
                       alt="Xem trước ảnh bìa"
+                      compact
                       className="w-full h-full object-cover"
                     />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300 truncate">
-                      {coverImage.startsWith('gdrive://')
-                        ? 'Đã lưu ảnh bìa trên Google Drive cá nhân'
+                      {coverImage.startsWith('localimg://')
+                        ? 'Ảnh bìa lưu trên máy (thông tin đơn vẫn đồng bộ mọi máy)'
                         : 'Ảnh bìa từ đường dẫn URL'}
                     </p>
                     <button

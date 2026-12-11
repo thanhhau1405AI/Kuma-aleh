@@ -6,8 +6,6 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
-  ExternalLink,
-  HardDrive,
   ImagePlus,
   Link as LinkIcon,
   Loader2,
@@ -49,12 +47,7 @@ import {
   getRemainingBalance,
   resolvePaymentStatus,
 } from '../lib/utils';
-import {
-  extractDriveFileId,
-  getDriveWebViewUrl,
-  KUMO_DRIVE_FOLDER_NAME,
-} from '../lib/googleDriveService';
-import { GoogleDriveConnectButton } from './GoogleDriveConnectButton';
+import { isLocalImageUri } from '../lib/localImageVault';
 import { SafeImage } from './SafeImage';
 
 interface TaskDetailDrawerProps {
@@ -63,7 +56,6 @@ interface TaskDetailDrawerProps {
   nowMs: number;
   canDelete: boolean;
   canEditAll: boolean;
-  driveConnected: boolean;
   onClose: () => void;
   onEdit: () => void;
   onDelete: () => Promise<void>;
@@ -72,7 +64,7 @@ interface TaskDetailDrawerProps {
   onSaveTrackedMinutes: (nextMinutes: number) => Promise<void>;
   onSaveNotes: (nextNotes: string) => Promise<void>;
   onQuickConfirmPaid: (nextStatus: PaymentStatus) => Promise<void>;
-  onUploadDriveReference: (
+  onUploadLocalReference: (
     file: File,
     meta: { caption: string; kind: ReferenceKind }
   ) => Promise<void>;
@@ -80,9 +72,9 @@ interface TaskDetailDrawerProps {
     caption: string;
     kind: ReferenceKind;
     imageData: string;
-    storageProvider?: 'google_drive' | 'firestore' | 'url';
+    storageProvider?: 'local_device' | 'url' | 'firestore';
   }) => Promise<void>;
-  onDeleteReference: (ref: ReferenceImage) => void | Promise<void>;
+  onDeleteReference: (ref: ReferenceImage) => Promise<void>;
   onInspectImage: (img: ReferenceImage) => void;
   onToast: (message: string) => void;
 }
@@ -93,7 +85,6 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   nowMs,
   canDelete,
   canEditAll,
-  driveConnected,
   onClose,
   onEdit,
   onDelete,
@@ -102,7 +93,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   onSaveTrackedMinutes,
   onSaveNotes,
   onQuickConfirmPaid,
-  onUploadDriveReference,
+  onUploadLocalReference,
   onAddReference,
   onDeleteReference,
   onInspectImage,
@@ -175,19 +166,30 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     setUploadingRef(true);
     try {
-      await onUploadDriveReference(file, {
-        caption: refCaption.trim() || file.name.replace(/\.[^.]+$/, ''),
-        kind: refKind,
-      });
+      for (const file of files) {
+        await onUploadLocalReference(file, {
+          caption:
+            files.length === 1
+              ? refCaption.trim() || file.name.replace(/\.[^.]+$/, '')
+              : refCaption.trim()
+              ? `${refCaption.trim()} (${file.name.replace(/\.[^.]+$/, '')})`
+              : file.name.replace(/\.[^.]+$/, ''),
+          kind: refKind,
+        });
+      }
       setRefCaption('');
       setShowRefForm(false);
-      onToast('Đã tải ảnh gốc lên Google Drive cá nhân!');
+      onToast(
+        files.length > 1
+          ? `Đã lưu ${files.length} ảnh mẫu trên thiết bị của bạn.`
+          : 'Đã lưu ảnh mẫu trên thiết bị của bạn.'
+      );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Không thể tải ảnh lên Google Drive.');
+      onToast(err instanceof Error ? err.message : 'Không thể lưu ảnh trên thiết bị.');
     } finally {
       setUploadingRef(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -698,21 +700,6 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               </button>
             </div>
 
-            {!driveConnected &&
-              references.some((r) => Boolean(extractDriveFileId(r.imageData, r.driveFileId))) && (
-                <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 flex flex-wrap items-center justify-between gap-2.5">
-                  <span className="text-xs text-zinc-600 dark:text-zinc-400 flex items-center gap-1.5">
-                    <HardDrive className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    Kết nối Google Drive để xem ảnh đã lưu
-                  </span>
-                  <GoogleDriveConnectButton
-                    compact
-                    onConnected={() => onToast('Đã kết nối Google Drive cá nhân!')}
-                    onError={(msg) => onToast(msg)}
-                  />
-                </div>
-              )}
-
             {showRefForm && (
               <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3 bg-zinc-50/70 dark:bg-zinc-950/60">
                 <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-zinc-200/70 dark:bg-zinc-800">
@@ -726,7 +713,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     }`}
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    Lưu lên Google Drive
+                    Chọn từ máy / iPhone
                   </button>
                   <button
                     type="button"
@@ -765,37 +752,25 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 </div>
 
                 {refMode === 'file' ? (
-                  !driveConnected ? (
-                    <div className="space-y-2.5 pt-1">
-                      <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
-                        Kết nối Google Drive cá nhân để tải ảnh gốc vào thư mục &ldquo;{KUMO_DRIVE_FOLDER_NAME}&rdquo;.
-                      </p>
-                      <GoogleDriveConnectButton
-                        compact
-                        onConnected={() => onToast('Đã kết nối Google Drive! Bạn có thể chọn ảnh ngay.')}
-                        onError={(msg) => onToast(msg)}
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={uploadingRef}
+                        onChange={(e) => void handleFileChange(e)}
+                        className="block w-full text-xs text-zinc-600 dark:text-zinc-400 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-indigo-700 file:text-white hover:file:bg-indigo-800 cursor-pointer disabled:opacity-60"
                       />
+                      {uploadingRef && (
+                        <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
+                      )}
                     </div>
-                  ) : (
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept="image/*"
-                          disabled={uploadingRef}
-                          onChange={(e) => void handleFileChange(e)}
-                          className="block w-full text-xs text-zinc-600 dark:text-zinc-400 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-indigo-700 file:text-white hover:file:bg-indigo-800 cursor-pointer disabled:opacity-60"
-                        />
-                        {uploadingRef && (
-                          <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
-                        )}
-                      </div>
-                      <p className="mt-1.5 text-[11px] text-zinc-500">
-                        Ảnh chất lượng gốc được lưu trực tiếp lên Google Drive cá nhân của bạn.
-                      </p>
-                    </div>
-                  )
+                    <p className="mt-1.5 text-[11px] text-zinc-500">
+                      Ảnh được lưu trực tiếp trong bộ nhớ máy của bạn (mở cực nhanh, kể cả khi offline).
+                    </p>
+                  </div>
                 ) : (
                   <form onSubmit={(e) => void handleUrlSubmit(e)} className="flex gap-2">
                     <input
@@ -820,15 +795,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
             {references.length === 0 ? (
               <p className="text-xs text-zinc-500 dark:text-zinc-400 py-3">
-                Chưa có ảnh mẫu nào gắn với đơn này. Nhấn &ldquo;Thêm ảnh mẫu&rdquo; để lưu ảnh nhân vật hoặc ảnh WIP vào Google Drive cá nhân.
+                Chưa có ảnh mẫu nào gắn với đơn này. Nhấn &ldquo;Thêm ảnh mẫu&rdquo; để lưu ảnh nhân vật hoặc ảnh WIP gửi khách duyệt.
               </p>
             ) : (
               <div className="grid grid-cols-2 gap-3">
                 {references.map((img) => {
-                  const driveId = extractDriveFileId(img.imageData, img.driveFileId);
-                  const driveLink = driveId
-                    ? getDriveWebViewUrl(driveId, img.driveWebViewLink)
-                    : null;
+                  const isLocal = isLocalImageUri(img.imageData);
 
                   return (
                     <div
@@ -842,7 +814,6 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                       >
                         <SafeImage
                           src={img.imageData}
-                          driveFileId={img.driveFileId}
                           alt={img.caption || img.characterName || 'Ảnh mẫu cosplay'}
                           className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
                         />
@@ -854,34 +825,20 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                         <div className="min-w-0">
                           <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-400 truncate">
                             {REFERENCE_KIND_LABELS[img.kind]}
-                            {driveId ? ' · Drive' : ''}
+                            {isLocal ? ' · Trên máy' : ''}
                           </p>
                           <p className="text-xs text-zinc-700 dark:text-zinc-300 truncate">
                             {img.caption || 'Không có ghi chú'}
                           </p>
                         </div>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          {driveLink && (
-                            <a
-                              href={driveLink}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Mở trên Google Drive"
-                              aria-label="Mở trên Google Drive"
-                              className="p-1.5 rounded-lg text-zinc-400 hover:text-indigo-700 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteReference(img)}
-                            aria-label="Xóa ảnh mẫu"
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteReference(img)}
+                          aria-label="Xóa ảnh mẫu"
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   );

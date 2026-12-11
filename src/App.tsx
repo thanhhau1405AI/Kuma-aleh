@@ -13,35 +13,26 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
-  ExternalLink,
-  HardDrive,
   Images,
   KanbanSquare,
   LayoutDashboard,
   Loader2,
   Plus,
-  Trash2,
   Users,
   X,
 } from 'lucide-react';
 import {
   auth,
-  connectGoogleDrive,
   db,
-  getDriveAccessToken,
   handleFirestoreError,
-  isDriveConnected,
   OperationType,
   signOutUser,
-  subscribeDriveConnection,
 } from './lib/firebase';
 import {
-  clearDriveLocalCaches,
-  deleteDriveFile,
-  extractDriveFileId,
-  getDriveWebViewUrl,
-  uploadImageToGoogleDrive,
-} from './lib/googleDriveService';
+  deleteLocalImageFromVault,
+  extractLocalImageId,
+  saveImageToLocalVault,
+} from './lib/localImageVault';
 import {
   addReferenceImage,
   createEvent,
@@ -86,7 +77,6 @@ import { CreateOrderWizard } from './components/CreateOrderWizard';
 import { DeadlinesView } from './components/DeadlinesView';
 import { EventsCalendarView } from './components/EventsCalendarView';
 import { GalleryView } from './components/GalleryView';
-import { GoogleDriveConnectButton } from './components/GoogleDriveConnectButton';
 import { OverviewView, TasksBoardView } from './components/OverviewAndBoard';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { RemindersSettingsView } from './components/RemindersSettingsView';
@@ -134,9 +124,6 @@ export default function App() {
   const [pendingEventFormType, setPendingEventFormType] = useState<EventType | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [inspectedImage, setInspectedImage] = useState<ReferenceImage | null>(null);
-  const [pendingDeleteRef, setPendingDeleteRef] = useState<ReferenceImage | null>(null);
-  const [deletingRefBusy, setDeletingRefBusy] = useState(false);
-  const [driveConnected, setDriveConnected] = useState(() => isDriveConnected());
   const [seeding, setSeeding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -147,13 +134,6 @@ export default function App() {
   const showToast = (msg: string) => {
     setToast(msg);
   };
-
-  useEffect(() => {
-    setDriveConnected(isDriveConnected());
-    return subscribeDriveConnection((connected) => {
-      setDriveConnected(connected);
-    });
-  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -173,7 +153,6 @@ export default function App() {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
-        clearDriveLocalCaches();
         setProfile(null);
         setMemberships([]);
         setActiveWorkspace(null);
@@ -182,7 +161,6 @@ export default function App() {
         setEvents([]);
         setReferences([]);
         setActivities([]);
-        setPendingDeleteRef(null);
         setInspectedImage(null);
       }
     });
@@ -264,7 +242,15 @@ export default function App() {
     document.documentElement.classList.toggle('dark', isDark);
   }, [profile?.theme]);
 
-  const activeWorkspaceId = profile?.activeWorkspaceId || memberships[0]?.workspaceId || '';
+  const activeWorkspaceId = useMemo(() => {
+    const preferred = profile?.activeWorkspaceId || '';
+    if (memberships.length > 0) {
+      const stillValid = memberships.some((m) => m.workspaceId === preferred);
+      if (stillValid) return preferred;
+      return memberships[0].workspaceId;
+    }
+    return preferred;
+  }, [profile?.activeWorkspaceId, memberships]);
 
   // Subscribe to active workspace, members, tasks, references, and live activities
   useEffect(() => {
@@ -581,13 +567,7 @@ export default function App() {
     }
   };
 
-  const ensureDriveToken = async (): Promise<string> => {
-    const existing = getDriveAccessToken();
-    if (existing) return existing;
-    return connectGoogleDrive();
-  };
-
-  const handleUploadDriveReference = async (
+  const handleUploadLocalReference = async (
     file: File,
     meta: {
       taskId: string;
@@ -598,87 +578,35 @@ export default function App() {
     }
   ) => {
     if (!activeWorkspaceId) return;
-    const accessToken = await ensureDriveToken();
-    const label = [meta.characterName, meta.caption].filter(Boolean).join(' - ') || meta.taskTitle;
-    const uploaded = await uploadImageToGoogleDrive(file, {
-      accessToken,
-      uid: user.uid,
-      label,
-    });
-
+    const saved = await saveImageToLocalVault(file);
     await addReferenceImage(activeWorkspaceId, user, {
       taskId: meta.taskId,
       taskTitle: meta.taskTitle,
       characterName: meta.characterName,
       caption: meta.caption,
       kind: meta.kind,
-      imageData: uploaded.uri,
-      storageProvider: 'google_drive',
-      driveFileId: uploaded.fileId,
-      driveWebViewLink: uploaded.webViewLink,
-      driveFileName: uploaded.fileName,
+      imageData: saved.uri,
+      storageProvider: 'local_device',
     });
   };
 
-  const handleUploadCoverToDrive = async (file: File, label?: string): Promise<string> => {
-    const accessToken = await ensureDriveToken();
-    const uploaded = await uploadImageToGoogleDrive(file, {
-      accessToken,
-      uid: user.uid,
-      label: label || 'Cover',
-    });
-    showToast('Đã tải ảnh bìa lên Google Drive cá nhân!');
-    return uploaded.uri;
+  const handleUploadCoverToLocal = async (file: File): Promise<string> => {
+    const saved = await saveImageToLocalVault(file);
+    showToast('Đã lưu ảnh bìa trên thiết bị này!');
+    return saved.uri;
   };
 
-  const handleRequestDeleteReference = (refImg: ReferenceImage) => {
-    const driveId = extractDriveFileId(refImg.imageData, refImg.driveFileId);
-    if (driveId) {
-      // Explicit user confirmation required before deleting any Google Drive file
-      setPendingDeleteRef(refImg);
-      return;
-    }
+  const handleDeleteReference = async (refImg: ReferenceImage) => {
     if (!activeWorkspaceId) return;
-    void deleteReferenceImage(activeWorkspaceId, refImg.id, refImg.taskId || undefined)
-      .then(() => showToast('Đã xóa ảnh mẫu.'))
-      .catch((err) => showToast(err instanceof Error ? err.message : 'Không thể xóa ảnh mẫu.'));
-  };
-
-  const handleConfirmDeleteDriveReference = async (alsoDeleteFromDrive: boolean) => {
-    if (!pendingDeleteRef || !activeWorkspaceId) return;
-    setDeletingRefBusy(true);
-    try {
-      const driveId = extractDriveFileId(pendingDeleteRef.imageData, pendingDeleteRef.driveFileId);
-      const isUploader = pendingDeleteRef.uploadedBy === user.uid;
-
-      if (alsoDeleteFromDrive && driveId && isUploader) {
-        const accessToken = await ensureDriveToken();
-        await deleteDriveFile(driveId, accessToken);
-      }
-
-      await deleteReferenceImage(
-        activeWorkspaceId,
-        pendingDeleteRef.id,
-        pendingDeleteRef.taskId || undefined
-      );
-
-      if (inspectedImage?.id === pendingDeleteRef.id) {
-        setInspectedImage(null);
-      }
-
-      showToast(
-        alsoDeleteFromDrive && isUploader
-          ? 'Đã xóa ảnh khỏi kho ứng dụng và Google Drive cá nhân.'
-          : 'Đã gỡ ảnh khỏi kho ứng dụng (tệp trên Google Drive vẫn được giữ nguyên).'
-      );
-      setPendingDeleteRef(null);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Không thể xóa tệp trên Google Drive lúc này.'
-      );
-    } finally {
-      setDeletingRefBusy(false);
+    const localId = extractLocalImageId(refImg.imageData);
+    await deleteReferenceImage(activeWorkspaceId, refImg.id, refImg.taskId || undefined);
+    if (localId) {
+      await deleteLocalImageFromVault(localId);
     }
+    if (inspectedImage?.id === refImg.id) {
+      setInspectedImage(null);
+    }
+    showToast('Đã xóa ảnh mẫu.');
   };
 
   const currentNavTitle =
@@ -955,8 +883,7 @@ export default function App() {
               currentUserUid={user.uid}
               currentUserName={profile?.displayName || user.displayName || 'Stylist'}
               defaultReminderHours={profile?.notifyBeforeHours || 24}
-              driveConnected={driveConnected}
-              onUploadCoverToDrive={handleUploadCoverToDrive}
+              onUploadCoverToLocal={handleUploadCoverToLocal}
               onCancel={() => {
                 setEditingTask(null);
                 setActiveTab(previousTab);
@@ -996,13 +923,12 @@ export default function App() {
               tasks={tasks}
               currentUserUid={user.uid}
               isOwner={isWorkspaceOwner}
-              driveConnected={driveConnected}
-              onUploadDriveReference={handleUploadDriveReference}
+              onUploadLocalReference={handleUploadLocalReference}
               onAddReference={async (input) => {
                 if (!activeWorkspaceId) return;
                 await addReferenceImage(activeWorkspaceId, user, input);
               }}
-              onDeleteReference={handleRequestDeleteReference}
+              onDeleteReference={handleDeleteReference}
               onInspectImage={(img) => setInspectedImage(img)}
               onToast={showToast}
             />
@@ -1053,7 +979,6 @@ export default function App() {
               urgentCount={urgentCount}
               permission={permission}
               badgeSupported={badgeSupported}
-              driveConnected={driveConnected}
               nowMs={nowMs}
               onRequestPermission={requestPermission}
               onSendTestNotification={sendTestNotification}
@@ -1062,7 +987,6 @@ export default function App() {
               }}
               onSelectTask={(t) => setSelectedTaskId(t.id)}
               onSignOut={async () => {
-                clearDriveLocalCaches();
                 await signOutUser();
               }}
               onToast={showToast}
@@ -1117,7 +1041,6 @@ export default function App() {
           nowMs={nowMs}
           canDelete={isWorkspaceOwner || selectedTask.createdBy === user.uid}
           canEditAll={isWorkspaceOwner || selectedTask.createdBy === user.uid}
-          driveConnected={driveConnected}
           onClose={() => setSelectedTaskId(null)}
           onEdit={() => openCreateWizard(selectedTask.category, selectedTask)}
           onDelete={async () => {
@@ -1161,8 +1084,8 @@ export default function App() {
                 : 'Đã đánh dấu đơn miễn phí / nội bộ.'
             );
           }}
-          onUploadDriveReference={async (file, meta) => {
-            await handleUploadDriveReference(file, {
+          onUploadLocalReference={async (file, meta) => {
+            await handleUploadLocalReference(file, {
               taskId: selectedTask.id,
               taskTitle: selectedTask.title,
               characterName: selectedTask.characterName,
@@ -1179,164 +1102,45 @@ export default function App() {
               ...input,
             });
           }}
-          onDeleteReference={handleRequestDeleteReference}
+          onDeleteReference={handleDeleteReference}
           onInspectImage={(img) => setInspectedImage(img)}
           onToast={showToast}
         />
       )}
 
       {/* Fullscreen Lightbox for Reference Image Inspection */}
-      {inspectedImage && (() => {
-        const driveId = extractDriveFileId(inspectedImage.imageData, inspectedImage.driveFileId);
-        const driveLink = driveId
-          ? getDriveWebViewUrl(driveId, inspectedImage.driveWebViewLink)
-          : null;
-
-        return (
-          <div
-            className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setInspectedImage(null)}
-          >
-            <div
-              className="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center gap-3"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => setInspectedImage(null)}
-                aria-label="Đóng ảnh phóng to"
-                className="self-end min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-              <div className="w-full max-h-[70vh] flex items-center justify-center overflow-hidden rounded-2xl bg-zinc-950">
-                <SafeImage
-                  src={inspectedImage.imageData}
-                  driveFileId={inspectedImage.driveFileId}
-                  alt={inspectedImage.caption || inspectedImage.characterName}
-                  className="max-h-[70vh] min-h-[220px] min-w-[260px] w-auto object-contain"
-                />
-              </div>
-              <div className="text-center text-white space-y-2">
-                <div>
-                  <p className="text-sm font-medium">
-                    {REFERENCE_KIND_LABELS[inspectedImage.kind]}
-                    {inspectedImage.characterName ? ` · ${inspectedImage.characterName}` : ''}
-                    {driveId ? ' · Google Drive' : ''}
-                  </p>
-                  {inspectedImage.caption && (
-                    <p className="text-xs text-zinc-300 mt-0.5">{inspectedImage.caption}</p>
-                  )}
-                </div>
-
-                {driveLink && (
-                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                    {!driveConnected && (
-                      <GoogleDriveConnectButton
-                        compact
-                        label="Kết nối Google Drive để xem ảnh"
-                        onConnected={() => showToast('Đã kết nối Google Drive cá nhân!')}
-                        onError={(msg) => showToast(msg)}
-                      />
-                    )}
-                    <a
-                      href={driveLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[38px] px-4 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5"
-                    >
-                      <span>Mở ảnh gốc trên Google Drive</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Explicit Confirmation Modal Before Deleting a Google Drive File */}
-      {pendingDeleteRef && (
+      {inspectedImage && (
         <div
-          className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => !deletingRefBusy && setPendingDeleteRef(null)}
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setInspectedImage(null)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 space-y-4 shadow-xl"
+            className="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center gap-3"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
-                <Trash2 className="w-5 h-5" />
-              </div>
-              <div className="min-w-0 space-y-1">
-                <h2 className="font-display text-base font-bold text-zinc-900 dark:text-white">
-                  Xác nhận xóa ảnh trên Google Drive
-                </h2>
-                <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  {pendingDeleteRef.uploadedBy === user.uid
-                    ? 'Ảnh này đang được lưu trên Google Drive cá nhân của bạn. Vui lòng chọn cách bạn muốn xóa:'
-                    : `Ảnh này được lưu trên Google Drive cá nhân của ${pendingDeleteRef.uploadedByName}. Thao tác này chỉ gỡ liên kết khỏi kho làm việc và không xóa tệp trên Drive của thành viên đó.`}
-                </p>
-              </div>
+            <button
+              type="button"
+              onClick={() => setInspectedImage(null)}
+              aria-label="Đóng ảnh phóng to"
+              className="self-end min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div className="w-full max-h-[74vh] flex items-center justify-center overflow-hidden rounded-2xl bg-zinc-950">
+              <SafeImage
+                src={inspectedImage.imageData}
+                alt={inspectedImage.caption || inspectedImage.characterName}
+                className="max-h-[74vh] min-h-[200px] min-w-[240px] w-auto object-contain"
+              />
             </div>
-
-            <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3.5 space-y-1">
-              <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
-                <HardDrive className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span className="truncate">
-                  {pendingDeleteRef.driveFileName || pendingDeleteRef.caption || 'Ảnh mẫu cosplay'}
-                </span>
+            <div className="text-center text-white space-y-0.5">
+              <p className="text-sm font-medium">
+                {REFERENCE_KIND_LABELS[inspectedImage.kind]}
+                {inspectedImage.characterName ? ` · ${inspectedImage.characterName}` : ''}
               </p>
-              {pendingDeleteRef.characterName && (
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Nhân vật: {pendingDeleteRef.characterName}
-                  {pendingDeleteRef.taskTitle ? ` · Đơn: ${pendingDeleteRef.taskTitle}` : ''}
-                </p>
+              {inspectedImage.caption && (
+                <p className="text-xs text-zinc-300">{inspectedImage.caption}</p>
               )}
-            </div>
-
-            <div className="flex flex-col gap-2 pt-1">
-              {pendingDeleteRef.uploadedBy === user.uid ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={deletingRefBusy}
-                    onClick={() => void handleConfirmDeleteDriveReference(true)}
-                    className="w-full min-h-[42px] px-4 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    {deletingRefBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Xóa vĩnh viễn khỏi Google Drive &amp; Ứng dụng</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deletingRefBusy}
-                    onClick={() => void handleConfirmDeleteDriveReference(false)}
-                    className="w-full min-h-[40px] px-4 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer"
-                  >
-                    Chỉ gỡ khỏi ứng dụng (giữ tệp trên Google Drive)
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  disabled={deletingRefBusy}
-                  onClick={() => void handleConfirmDeleteDriveReference(false)}
-                  className="w-full min-h-[42px] px-4 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {deletingRefBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Gỡ ảnh khỏi kho làm việc</span>
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={deletingRefBusy}
-                onClick={() => setPendingDeleteRef(null)}
-                className="w-full min-h-[38px] px-4 rounded-xl text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-              >
-                Hủy bỏ
-              </button>
             </div>
           </div>
         </div>

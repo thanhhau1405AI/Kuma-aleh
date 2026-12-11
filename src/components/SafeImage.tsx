@@ -1,125 +1,110 @@
 import React, { useEffect, useState } from 'react';
 import { HardDrive, Image as ImageIcon, Loader2 } from 'lucide-react';
-import { getDriveAccessToken, subscribeDriveConnection } from '../lib/firebase';
-import { extractDriveFileId, fetchDriveImageObjectUrl } from '../lib/googleDriveService';
+import {
+  extractLocalImageId,
+  getLocalImageObjectUrl,
+  subscribeLocalVault,
+} from '../lib/localImageVault';
 
 interface SafeImageProps {
   src?: string;
-  driveFileId?: string;
   alt: string;
   className?: string;
   fallbackLabel?: string;
+  compact?: boolean;
 }
 
 export const SafeImage: React.FC<SafeImageProps> = ({
   src,
-  driveFileId,
   alt,
   className = '',
   fallbackLabel,
+  compact = false,
 }) => {
-  const resolvedDriveId = extractDriveFileId(src, driveFileId);
-  const [driveConnectedTick, setDriveConnectedTick] = useState(0);
-  const [driveUrl, setDriveUrl] = useState<string | null>(null);
-  const [driveState, setDriveState] = useState<'idle' | 'loading' | 'needs_auth' | 'error'>('idle');
+  const localId = extractLocalImageId(src);
+  const isLegacyDrive = Boolean(src && src.startsWith('gdrive://'));
+
+  const [vaultTick, setVaultTick] = useState(0);
+  const [localUrl, setLocalUrl] = useState<string | null>(null);
+  const [localLoading, setLocalLoading] = useState(Boolean(localId));
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setFailed(false);
-  }, [src, driveFileId]);
+  }, [src]);
 
   useEffect(() => {
-    if (!resolvedDriveId) return;
-    return subscribeDriveConnection(() => {
-      setDriveConnectedTick((n) => n + 1);
+    if (!localId) return;
+    return subscribeLocalVault(() => {
+      setVaultTick((t) => t + 1);
     });
-  }, [resolvedDriveId]);
+  }, [localId]);
 
   useEffect(() => {
-    if (!resolvedDriveId) {
-      setDriveUrl(null);
-      setDriveState('idle');
-      return;
-    }
-
-    const token = getDriveAccessToken();
-    if (!token) {
-      setDriveUrl(null);
-      setDriveState('needs_auth');
+    if (!localId) {
+      setLocalUrl(null);
+      setLocalLoading(false);
       return;
     }
 
     let cancelled = false;
-    setDriveState('loading');
-    fetchDriveImageObjectUrl(resolvedDriveId, token)
-      .then((objectUrl) => {
+    setLocalLoading(true);
+    getLocalImageObjectUrl(localId)
+      .then((url) => {
         if (!cancelled) {
-          setDriveUrl(objectUrl);
-          setDriveState('idle');
+          setLocalUrl(url);
+          setLocalLoading(false);
           setFailed(false);
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setDriveUrl(null);
-          setDriveState(getDriveAccessToken() ? 'error' : 'needs_auth');
+          setLocalUrl(null);
+          setLocalLoading(false);
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [resolvedDriveId, driveConnectedTick]);
+  }, [localId, vaultTick]);
 
-  if (resolvedDriveId) {
-    if (driveState === 'loading') {
+  if (localId) {
+    if (localLoading) {
       return (
         <div
-          className={`flex flex-col items-center justify-center bg-zinc-100 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 select-none ${className}`}
+          className={`flex flex-col items-center justify-center bg-zinc-100 dark:bg-zinc-900 text-zinc-400 dark:text-zinc-500 select-none ${className}`}
           role="img"
           aria-label={alt}
         >
-          <Loader2 className="w-5 h-5 animate-spin opacity-70" />
-          <span className="mt-1.5 px-2 text-center text-[11px] font-medium">
-            Đang tải từ Drive...
-          </span>
+          <Loader2 className="w-4 h-4 animate-spin opacity-70" />
         </div>
       );
     }
 
-    if (driveState === 'needs_auth') {
+    if (!localUrl || failed) {
       return (
         <div
-          className={`flex flex-col items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200/80 dark:from-zinc-800 dark:to-zinc-900 text-zinc-500 dark:text-zinc-400 select-none p-2 ${className}`}
+          title="Ảnh lưu trên thiết bị khác — mọi thông tin đơn vẫn đồng bộ đầy đủ"
+          className={`flex flex-col items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200/80 dark:from-zinc-800 dark:to-zinc-900 text-zinc-500 dark:text-zinc-400 select-none ${
+            compact ? 'p-1' : 'p-2'
+          } ${className}`}
           role="img"
           aria-label={alt}
         >
-          <HardDrive className="w-5 h-5 text-indigo-600 dark:text-indigo-400 opacity-85 shrink-0" />
-          <span className="mt-1.5 px-2 text-center text-[11px] font-medium text-zinc-700 dark:text-zinc-300 line-clamp-2">
-            Kết nối Google Drive để xem ảnh
-          </span>
-        </div>
-      );
-    }
-
-    if (driveState === 'error' || !driveUrl || failed) {
-      return (
-        <div
-          className={`flex flex-col items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 dark:from-zinc-800 dark:to-zinc-900 text-zinc-400 dark:text-zinc-500 select-none p-2 ${className}`}
-          role="img"
-          aria-label={alt}
-        >
-          <HardDrive className="w-5 h-5 opacity-60 shrink-0" />
-          <span className="mt-1.5 px-2 text-center text-[11px] font-medium text-zinc-500 dark:text-zinc-400 line-clamp-2">
-            {fallbackLabel || 'Ảnh trên Google Drive cá nhân'}
-          </span>
+          <HardDrive className={`${compact ? 'w-4 h-4' : 'w-5 h-5'} opacity-65 shrink-0`} />
+          {!compact && (
+            <span className="mt-1.5 px-2 text-center text-[11px] font-medium text-zinc-600 dark:text-zinc-400 line-clamp-2">
+              Ảnh lưu trên thiết bị khác
+            </span>
+          )}
         </div>
       );
     }
 
     return (
       <img
-        src={driveUrl}
+        src={localUrl}
         alt={alt}
         onError={() => setFailed(true)}
         className={className}
@@ -128,7 +113,7 @@ export const SafeImage: React.FC<SafeImageProps> = ({
     );
   }
 
-  if (!src || failed) {
+  if (!src || isLegacyDrive || failed) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 dark:from-zinc-800 dark:to-zinc-900 text-zinc-400 dark:text-zinc-500 select-none ${className}`}
