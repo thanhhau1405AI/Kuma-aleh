@@ -15,7 +15,6 @@ import {
   generateSafeId,
   sanitizeChecklist,
   toLocalDateInput,
-  toLocalDateTimeInput,
   truncateString,
 } from './utils';
 import type {
@@ -33,7 +32,6 @@ import type {
   TaskStatus,
   UserProfile,
 } from '../types';
-import { CHECKLIST_TEMPLATES, EVENT_PACKING_TEMPLATES, STUDIO_ASSETS } from '../types';
 
 export async function ensureUserAndPersonalWorkspace(user: User): Promise<UserProfile> {
   const userPath = `users/${user.uid}`;
@@ -48,7 +46,17 @@ export async function ensureUserAndPersonalWorkspace(user: User): Promise<UserPr
 
     const personalWsId = `ws_${user.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)}`;
     const inviteCode = generateInviteCode();
-    const displayName = truncateString(user.displayName || 'Cosplay Stylist', 80) || 'Cosplay Stylist';
+    let pendingName = '';
+    try {
+      pendingName = sessionStorage.getItem('kumo_pending_display_name') || '';
+      if (pendingName) sessionStorage.removeItem('kumo_pending_display_name');
+    } catch {
+      // Ignore storage access errors
+    }
+    const emailPrefix = (user.email || '').split('@')[0] || '';
+    const displayName =
+      truncateString(user.displayName || pendingName || emailPrefix || 'Cosplay Stylist', 80) ||
+      'Cosplay Stylist';
     const email = truncateString(user.email || '', 160);
     const photoURL = truncateString(user.photoURL || '', 500);
 
@@ -763,10 +771,7 @@ export async function addReferenceImage(
     caption: string;
     kind: ReferenceKind;
     imageData: string;
-    storageProvider?: 'local_device' | 'url' | 'firestore' | 'google_drive';
-    driveFileId?: string;
-    driveWebViewLink?: string;
-    driveFileName?: string;
+    storageProvider?: 'local_device' | 'url' | 'firestore';
   }
 ): Promise<string> {
   const refId = generateSafeId('ref');
@@ -798,16 +803,6 @@ export async function addReferenceImage(
       uploadedByName: truncateString(user.displayName || 'Stylist', 80) || 'Stylist',
       createdAt: serverTimestamp(),
     };
-
-    if (input.driveFileId) {
-      payload.driveFileId = truncateString(input.driveFileId, 128);
-    }
-    if (input.driveWebViewLink) {
-      payload.driveWebViewLink = truncateString(input.driveWebViewLink, 500);
-    }
-    if (input.driveFileName) {
-      payload.driveFileName = truncateString(input.driveFileName, 200);
-    }
 
     await setDoc(doc(db, 'workspaces', workspaceId, 'references', refId), payload);
 
@@ -873,261 +868,5 @@ export async function logTeamActivity(
   } catch (error) {
     // Non-fatal logging should still surface rule errors via structured handler
     handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-/**
- * Explicit user-triggered starter dataset (4 realistic cosplay/wig/makeup tasks + 3 sample photos)
- * including active wig, makeup appointment, and a completed order pending billing check.
- */
-export async function seedStarterCosplayData(workspaceId: string, user: User): Promise<void> {
-  const now = Date.now();
-  const in14Hours = toLocalDateTimeInput(new Date(now + 14 * 3_600_000));
-  const in2Days = toLocalDateTimeInput(new Date(now + 2 * 86_400_000));
-  const in5Days = toLocalDateTimeInput(new Date(now + 5 * 86_400_000));
-  const yesterday = toLocalDateTimeInput(new Date(now - 20 * 3_600_000));
-
-  const displayName = truncateString(user.displayName || 'Stylist', 80) || 'Stylist';
-
-  const t1 = generateSafeId('task');
-  const t2 = generateSafeId('task');
-  const t3 = generateSafeId('task');
-  const t4 = generateSafeId('task');
-
-  const path = `workspaces/${workspaceId}/tasks`;
-  try {
-    const batch = writeBatch(db);
-
-    batch.set(doc(db, 'workspaces', workspaceId, 'tasks', t1), {
-      workspaceId,
-      title: 'Combo Wig bạch kim tết bím + Makeup Frieren',
-      characterName: 'Frieren',
-      seriesName: 'Sousou no Frieren',
-      category: 'wig_makeup',
-      status: 'in_progress',
-      priority: 'urgent',
-      deadline: in14Hours,
-      reminderHoursBefore: 24,
-      clientName: 'Khánh Linh',
-      wigSpecs: 'Wig base bạc 70cm, vòng đầu 55cm, kẹp giữ mái bằng keo nhẹ giữ độ rũ tự nhiên',
-      makeupSpecs: 'Tone trong trẻo nhẹ nhàng, lens xanh lục 14.0mm, mi tách sợi mảnh, vẽ bọng mắt sáng',
-      notes: 'Khách hẹn 7h sáng tại studio. Mái ôm nhẹ gò má để đội tai elf không lộ lưới.',
-      estimatedMinutes: 210,
-      trackedMinutes: 95,
-      price: 750000,
-      deposit: 300000,
-      paymentStatus: 'deposit',
-      paymentNote: 'Đã ck cọc 300k qua Vietcombank',
-      paymentConfirmedAt: '',
-      checklist: CHECKLIST_TEMPLATES.wig_makeup.map((text, idx) => ({
-        id: `s1_${idx}`,
-        text,
-        done: idx < 3,
-      })),
-      assigneeUid: user.uid,
-      assigneeName: displayName,
-      coverImage: STUDIO_ASSETS.refWigSilver,
-      refCount: 1,
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'workspaces', workspaceId, 'tasks', t2), {
-      workspaceId,
-      title: 'Makeup Cosplay Diluc đi Fes sáng Chủ Nhật',
-      characterName: 'Diluc',
-      seriesName: 'Genshin Impact',
-      category: 'makeup_test',
-      status: 'todo',
-      priority: 'high',
-      deadline: in2Days,
-      reminderHoursBefore: 24,
-      clientName: 'Minh Quân',
-      wigSpecs: '',
-      makeupSpecs: 'Tone nam sắc sảo, tạo khối sống mũi cao, kẻ mắt xếch đuôi đậm, khách tự mang lens đỏ, da hơi dầu cần xịt khóa nền kỹ',
-      notes: 'Makeup tại nhà khách Quận 3 lúc 6h30 sáng. Mang thêm keo kích mí và phấn phủ kiềm dầu.',
-      estimatedMinutes: 90,
-      trackedMinutes: 0,
-      price: 400000,
-      deposit: 150000,
-      paymentStatus: 'deposit',
-      paymentNote: 'Cọc giữ lịch 150k',
-      paymentConfirmedAt: '',
-      checklist: CHECKLIST_TEMPLATES.makeup_test.map((text, idx) => ({
-        id: `s2_${idx}`,
-        text,
-        done: idx === 0,
-      })),
-      assigneeUid: user.uid,
-      assigneeName: displayName,
-      coverImage: STUDIO_ASSETS.refWigCrimson,
-      refCount: 1,
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'workspaces', workspaceId, 'tasks', t3), {
-      workspaceId,
-      title: 'Hoàn thiện trâm cài tóc & giáp vai EVA ánh kim',
-      characterName: 'Neuvillette',
-      seriesName: 'Genshin Impact',
-      category: 'prop',
-      status: 'review',
-      priority: 'medium',
-      deadline: in5Days,
-      reminderHoursBefore: 48,
-      clientName: 'Dự án Team Fes',
-      wigSpecs: 'EVA foam 5mm sơn giả đồng cổ + trâm cài gắn lông vũ xanh navy',
-      makeupSpecs: '',
-      notes: 'Gắn thêm nam châm neodymium mặt sau giáp vai để cố định chắc lên áo choàng.',
-      estimatedMinutes: 300,
-      trackedMinutes: 260,
-      price: 850000,
-      deposit: 400000,
-      paymentStatus: 'deposit',
-      paymentNote: 'Cọc vật liệu 400k',
-      paymentConfirmedAt: '',
-      checklist: CHECKLIST_TEMPLATES.prop.map((text, idx) => ({
-        id: `s3_${idx}`,
-        text,
-        done: idx < 4,
-      })),
-      assigneeUid: user.uid,
-      assigneeName: displayName,
-      coverImage: STUDIO_ASSETS.refPropArmor,
-      refCount: 1,
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'workspaces', workspaceId, 'tasks', t4), {
-      workspaceId,
-      title: 'Style wig đuôi ngựa đỏ dựng gai cứng',
-      characterName: 'Diluc (Red Dead)',
-      seriesName: 'Genshin Impact',
-      category: 'style_wig',
-      status: 'done',
-      priority: 'high',
-      deadline: yesterday,
-      reminderHoursBefore: 24,
-      clientName: 'Minh Quân',
-      wigSpecs: 'Wig base đỏ đô + ngàm kẹp đuôi dài, đánh rối 3 tầng, sấy cứng Got2b',
-      makeupSpecs: '',
-      notes: 'Đã giao hộp wig tận tay tối qua, chờ đối soát chuyển khoản phần còn lại.',
-      estimatedMinutes: 240,
-      trackedMinutes: 225,
-      price: 680000,
-      deposit: 300000,
-      paymentStatus: 'deposit',
-      paymentNote: 'Đã cọc 300k, còn 380k chờ khách chuyển khoản',
-      paymentConfirmedAt: '',
-      checklist: CHECKLIST_TEMPLATES.style_wig.map((text, idx) => ({
-        id: `s4_${idx}`,
-        text,
-        done: true,
-      })),
-      assigneeUid: user.uid,
-      assigneeName: displayName,
-      coverImage: STUDIO_ASSETS.refWigCrimson,
-      refCount: 0,
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'workspaces', workspaceId, 'references', generateSafeId('ref')), {
-      workspaceId,
-      taskId: t1,
-      taskTitle: 'Combo Wig bạch kim tết bím + Makeup Frieren',
-      characterName: 'Frieren',
-      caption: 'Mẫu phom mái tỉa lông vũ và phần tết bím ôm sát thái dương',
-      kind: 'reference',
-      imageData: STUDIO_ASSETS.refWigSilver,
-      uploadedBy: user.uid,
-      uploadedByName: displayName,
-      createdAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'workspaces', workspaceId, 'references', generateSafeId('ref')), {
-      workspaceId,
-      taskId: t2,
-      taskTitle: 'Makeup Cosplay Diluc đi Fes sáng Chủ Nhật',
-      characterName: 'Diluc',
-      caption: 'Phom đuôi ngựa cao đỏ thẫm để canh tỷ lệ trang điểm sắc nét',
-      kind: 'wip',
-      imageData: STUDIO_ASSETS.refWigCrimson,
-      uploadedBy: user.uid,
-      uploadedByName: displayName,
-      createdAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'workspaces', workspaceId, 'references', generateSafeId('ref')), {
-      workspaceId,
-      taskId: t3,
-      taskTitle: 'Hoàn thiện trâm cài tóc & giáp vai EVA ánh kim',
-      characterName: 'Neuvillette',
-      caption: 'Bảng màu sơn giả đồng cổ và chi tiết lông vũ trên phụ kiện cài tóc',
-      kind: 'reference',
-      imageData: STUDIO_ASSETS.refPropArmor,
-      uploadedBy: user.uid,
-      uploadedByName: displayName,
-      createdAt: serverTimestamp(),
-    });
-
-    const fesDate = toLocalDateInput(new Date(now + 6 * 86_400_000));
-    const noteDate = toLocalDateInput(new Date(now + 3 * 86_400_000));
-
-    batch.set(doc(db, 'workspaces', workspaceId, 'events', generateSafeId('evt')), {
-      workspaceId,
-      eventType: 'fes',
-      title: 'Color Fiesta — Ngày đi Fes cá nhân',
-      eventDate: fesDate,
-      endDate: '',
-      startTime: '08:30',
-      location: 'SECC Quận 7, TP.HCM',
-      characterName: 'Raiden Shogun',
-      seriesName: 'Genshin Impact',
-      roleOrPlan: 'Đi chơi Fes + dạo gian hàng Artist & chụp ảnh nhóm',
-      companions: 'Photo: Minh Anh, Support: Gia Hân',
-      dayNote: 'Tập trung cổng B lúc 8h30. Nhớ mang thêm giày bệt để thay lúc di chuyển giữa sảnh.',
-      status: 'confirmed',
-      reminderHoursBefore: 24,
-      packingChecklist: EVENT_PACKING_TEMPLATES.fes.map((text, idx) => ({
-        id: `ev1_${idx}`,
-        text,
-        done: idx < 2,
-      })),
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(doc(db, 'workspaces', workspaceId, 'events', generateSafeId('evt')), {
-      workspaceId,
-      eventType: 'note_day',
-      title: 'Note: Mở bán vé Early Bird & chốt slot shoot ngoại cảnh',
-      eventDate: noteDate,
-      endDate: '',
-      startTime: '12:00',
-      location: 'Online / Fanpage sự kiện',
-      characterName: '',
-      seriesName: '',
-      roleOrPlan: 'Canh mua vé sớm và báo lại lịch cho photographer',
-      companions: '',
-      dayNote: '12h trưa mở link bán vé ưu đãi, nhớ kiểm tra lại ngày trống trước khi nhận thêm đơn wig cuối tuần.',
-      status: 'planned',
-      reminderHoursBefore: 12,
-      packingChecklist: [],
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

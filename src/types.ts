@@ -120,7 +120,7 @@ export interface CosplayTask {
   updatedAt?: Timestamp | null;
 }
 
-export type ReferenceStorageProvider = 'local_device' | 'url' | 'firestore' | 'google_drive';
+export type ReferenceStorageProvider = 'local_device' | 'url' | 'firestore';
 
 export interface ReferenceImage {
   id: string;
@@ -132,9 +132,6 @@ export interface ReferenceImage {
   kind: ReferenceKind;
   imageData: string;
   storageProvider?: ReferenceStorageProvider;
-  driveFileId?: string;
-  driveWebViewLink?: string;
-  driveFileName?: string;
   uploadedBy: string;
   uploadedByName: string;
   createdAt?: Timestamp | null;

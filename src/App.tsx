@@ -47,7 +47,6 @@ import {
   ensureUserAndPersonalWorkspace,
   joinTeamByInviteCode,
   removeWorkspaceMember,
-  seedStarterCosplayData,
   updateClientFields,
   updateEventFields,
   updateMemberRole,
@@ -148,7 +147,6 @@ export default function App() {
   const [pendingEventFormType, setPendingEventFormType] = useState<EventType | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [inspectedImage, setInspectedImage] = useState<ReferenceImage | null>(null);
-  const [seeding, setSeeding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   if (fatalError) {
@@ -616,17 +614,6 @@ export default function App() {
     );
   };
 
-  const handleSeedStarter = async () => {
-    if (!activeWorkspaceId) return;
-    setSeeding(true);
-    try {
-      await seedStarterCosplayData(activeWorkspaceId, user);
-      showToast('Đã nạp 4 đơn mẫu (Wig, Makeup Cosplay & 1 đơn chờ đối soát phí)!');
-    } finally {
-      setSeeding(false);
-    }
-  };
-
   const handleUploadLocalReference = async (
     file: File,
     meta: {
@@ -953,10 +940,8 @@ export default function App() {
               nowMs={nowMs}
               urgentCount={urgentCount}
               pendingBillingCount={pendingBillingCount}
-              seeding={seeding}
               onCreateTask={(cat) => openCreateWizard(cat)}
               onCreateEvent={(type) => openEventCreator(type)}
-              onSeedStarter={handleSeedStarter}
               onSelectTask={(t) => setSelectedTaskId(t.id)}
               onNavigate={(tab) => setActiveTab(tab)}
             />

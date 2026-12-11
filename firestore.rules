@@ -13,7 +13,7 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.uid != null;
     }
 
     function isValidId(id) {
@@ -208,8 +208,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'workspaceId', 'taskId', 'taskTitle', 'characterName', 'caption',
-          'kind', 'imageData', 'storageProvider', 'driveFileId', 'driveWebViewLink',
-          'driveFileName', 'uploadedBy', 'uploadedByName', 'createdAt'
+          'kind', 'imageData', 'storageProvider',
+          'uploadedBy', 'uploadedByName', 'createdAt'
         ])
         && isValidId(data.workspaceId)
         && data.workspaceId == workspaceId
@@ -219,10 +219,7 @@ service cloud.firestore {
         && data.caption is string && data.caption.size() <= 240
         && data.kind in ['reference', 'wip', 'final']
         && data.imageData is string && data.imageData.size() >= 5 && data.imageData.size() <= 140000
-        && (!('storageProvider' in data) || data.storageProvider in ['local_device', 'url', 'firestore', 'google_drive'])
-        && (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 128 && (data.driveFileId == '' || data.driveFileId.matches('^[a-zA-Z0-9_\\-]+$'))))
-        && (!('driveWebViewLink' in data) || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 500))
-        && (!('driveFileName' in data) || (data.driveFileName is string && data.driveFileName.size() <= 200))
+        && (!('storageProvider' in data) || data.storageProvider in ['local_device', 'url', 'firestore'])
         && isValidId(data.uploadedBy)
         && data.uploadedBy == request.auth.uid
         && data.uploadedByName is string && data.uploadedByName.size() <= 80

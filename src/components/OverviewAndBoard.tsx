@@ -53,10 +53,8 @@ interface OverviewViewProps {
   nowMs: number;
   urgentCount: number;
   pendingBillingCount: number;
-  seeding: boolean;
   onCreateTask: (presetCategory?: TaskCategory) => void;
   onCreateEvent: (presetType?: EventType) => void;
-  onSeedStarter: () => Promise<void>;
   onSelectTask: (task: CosplayTask) => void;
   onNavigate: (tab: ActiveTab) => void;
 }
@@ -69,10 +67,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   nowMs,
   urgentCount,
   pendingBillingCount,
-  seeding,
   onCreateTask,
   onCreateEvent,
-  onSeedStarter,
   onSelectTask,
   onNavigate,
 }) => {
@@ -299,15 +295,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       )}
 
-      {/* Empty Starter State */}
+      {/* Clean Empty State for New Accounts */}
       {tasks.length === 0 ? (
         <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 sm:p-10 text-center space-y-5">
           <div className="space-y-2 max-w-lg mx-auto">
             <h2 className="font-display text-xl font-semibold text-zinc-900 dark:text-white">
-              Bắt đầu sắp xếp lịch style wig, makeup &amp; cosplay
+              Không gian làm việc của bạn đang trống
             </h2>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              Tạo đơn đầu tiên theo quy trình 3 bước gọn nhẹ hoặc nạp nhanh 4 đơn mẫu (Combo Wig + Makeup Frieren, Makeup Diluc, Prop Neuvillette và 1 đơn hoàn thành chờ chốt phí).
+              Bắt đầu bằng cách tạo đơn Style Wig / Makeup đầu tiên hoặc thêm lịch đi Fes, buổi shoot cá nhân.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3">
@@ -321,12 +317,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </button>
             <button
               type="button"
-              disabled={seeding}
-              onClick={() => void onSeedStarter()}
-              className="min-h-[44px] px-5 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-2 cursor-pointer"
+              onClick={() => onCreateEvent('fes')}
+              className="min-h-[44px] px-5 rounded-xl border border-rose-200 dark:border-rose-900/60 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-sm font-medium text-rose-700 dark:text-rose-300 inline-flex items-center gap-2 cursor-pointer"
             >
-              <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              {seeding ? 'Đang nạp dữ liệu mẫu...' : 'Nạp 4 đơn mẫu (Wig + Makeup)'}
+              <CalendarDays className="w-4 h-4" />
+              Thêm lịch Fes / Shoot
             </button>
           </div>
         </div>

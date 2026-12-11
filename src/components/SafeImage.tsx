@@ -22,7 +22,6 @@ export const SafeImage: React.FC<SafeImageProps> = ({
   compact = false,
 }) => {
   const localId = extractLocalImageId(src);
-  const isLegacyDrive = Boolean(src && src.startsWith('gdrive://'));
 
   const [vaultTick, setVaultTick] = useState(0);
   const [localUrl, setLocalUrl] = useState<string | null>(null);
@@ -113,7 +112,7 @@ export const SafeImage: React.FC<SafeImageProps> = ({
     );
   }
 
-  if (!src || isLegacyDrive || failed) {
+  if (!src || failed) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 dark:from-zinc-800 dark:to-zinc-900 text-zinc-400 dark:text-zinc-500 select-none ${className}`}

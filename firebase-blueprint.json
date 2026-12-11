@@ -404,19 +404,7 @@
         },
         "storageProvider": {
           "type": "string",
-          "enum": ["local_device", "url", "firestore", "google_drive"]
-        },
-        "driveFileId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "driveWebViewLink": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "driveFileName": {
-          "type": "string",
-          "maxLength": 200
+          "enum": ["local_device", "url", "firestore"]
         },
         "uploadedBy": {
           "type": "string",
