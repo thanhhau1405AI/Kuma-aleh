@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   CalendarPlus,
   CheckCircle2,
   Clock,
   Share2,
+  Trash2,
 } from 'lucide-react';
 import type { CosplayTask } from '../types';
 import { CATEGORY_LABELS, STATUS_LABELS } from '../types';
@@ -19,16 +20,24 @@ import {
 interface DeadlinesViewProps {
   tasks: CosplayTask[];
   nowMs: number;
+  currentUserUid: string;
+  isOwner: boolean;
   onSelectTask: (task: CosplayTask) => void;
+  onDeleteTask: (task: CosplayTask) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
 export const DeadlinesView: React.FC<DeadlinesViewProps> = ({
   tasks,
   nowMs,
+  currentUserUid,
+  isOwner,
   onSelectTask,
+  onDeleteTask,
   onToast,
 }) => {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const activeSorted = useMemo(() => {
     return tasks
       .filter((t) => t.status !== 'done' && t.status !== 'archived')
@@ -244,11 +253,10 @@ export const DeadlinesView: React.FC<DeadlinesViewProps> = ({
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                            onClick={() => {
                               downloadTaskICS(task);
                               onToast('Đã tải tệp lịch .ics.');
                             }}
@@ -265,6 +273,44 @@ export const DeadlinesView: React.FC<DeadlinesViewProps> = ({
                           >
                             <Share2 className="w-4 h-4" />
                           </button>
+                          {(isOwner || task.createdBy === currentUserUid) &&
+                            (confirmDeleteId === task.id ? (
+                              <div className="inline-flex items-center gap-1 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-2 py-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 cursor-pointer"
+                                >
+                                  Hủy
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === task.id}
+                                  onClick={async () => {
+                                    setDeletingId(task.id);
+                                    try {
+                                      await onDeleteTask(task);
+                                      setConfirmDeleteId(null);
+                                    } finally {
+                                      setDeletingId(null);
+                                    }
+                                  }}
+                                  className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+                                >
+                                  {deletingId === task.id ? '...' : 'Xóa'}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(task.id)}
+                                title="Xóa đơn này"
+                                aria-label="Xóa đơn này"
+                                className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            ))}
                         </div>
                       </div>
                     </div>

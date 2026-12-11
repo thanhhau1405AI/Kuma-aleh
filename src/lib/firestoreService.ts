@@ -27,6 +27,7 @@ import type {
   MemberRole,
   PaymentStatus,
   ReferenceKind,
+  StudioClient,
   TaskCategory,
   TaskPriority,
   TaskStatus,
@@ -111,7 +112,21 @@ export async function ensureUserAndPersonalWorkspace(user: User): Promise<UserPr
 
 export async function updateUserPreferences(
   uid: string,
-  updates: Partial<Pick<UserProfile, 'activeWorkspaceId' | 'notifyBeforeHours' | 'enableBrowserAlerts' | 'theme' | 'displayName'>>
+  updates: Partial<
+    Pick<
+      UserProfile,
+      | 'activeWorkspaceId'
+      | 'notifyBeforeHours'
+      | 'enableBrowserAlerts'
+      | 'theme'
+      | 'displayName'
+      | 'bankId'
+      | 'bankAccount'
+      | 'bankOwner'
+      | 'studioDisplayName'
+      | 'confirmTemplateNote'
+    >
+  >
 ) {
   const path = `users/${uid}`;
   try {
@@ -132,6 +147,21 @@ export async function updateUserPreferences(
     }
     if (updates.displayName !== undefined && updates.displayName.trim()) {
       sanitized.displayName = truncateString(updates.displayName, 80);
+    }
+    if (updates.bankId !== undefined) {
+      sanitized.bankId = truncateString(updates.bankId, 32).toUpperCase();
+    }
+    if (updates.bankAccount !== undefined) {
+      sanitized.bankAccount = truncateString(updates.bankAccount, 40);
+    }
+    if (updates.bankOwner !== undefined) {
+      sanitized.bankOwner = truncateString(updates.bankOwner, 80);
+    }
+    if (updates.studioDisplayName !== undefined) {
+      sanitized.studioDisplayName = truncateString(updates.studioDisplayName, 80);
+    }
+    if (updates.confirmTemplateNote !== undefined) {
+      sanitized.confirmTemplateNote = truncateString(updates.confirmTemplateNote, 400);
     }
     await updateDoc(doc(db, 'users', uid), sanitized);
   } catch (error) {
@@ -629,6 +659,95 @@ export async function deleteEvent(workspaceId: string, eventId: string) {
   const path = `workspaces/${workspaceId}/events/${eventId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'events', eventId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface CreateClientInput {
+  name: string;
+  socialLink?: string;
+  phone?: string;
+  headSize?: string;
+  skinType?: string;
+  lensNotes?: string;
+  notes?: string;
+}
+
+export async function createClient(
+  workspaceId: string,
+  user: User,
+  input: CreateClientInput
+): Promise<string> {
+  const clientId = generateSafeId('cli');
+  const path = `workspaces/${workspaceId}/clients/${clientId}`;
+  const cleanName = truncateString(input.name, 80);
+  if (!cleanName) {
+    throw new Error('Vui lòng nhập tên khách hàng.');
+  }
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'clients', clientId), {
+      workspaceId,
+      name: cleanName,
+      socialLink: truncateString(input.socialLink || '', 300),
+      phone: truncateString(input.phone || '', 30),
+      headSize: truncateString(input.headSize || '', 60),
+      skinType: truncateString(input.skinType || '', 100),
+      lensNotes: truncateString(input.lensNotes || '', 160),
+      notes: truncateString(input.notes || '', 1000),
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return clientId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateClientFields(
+  workspaceId: string,
+  clientId: string,
+  updates: Partial<
+    Omit<StudioClient, 'id' | 'workspaceId' | 'createdBy' | 'createdAt' | 'updatedAt'>
+  >
+) {
+  const path = `workspaces/${workspaceId}/clients/${clientId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (updates.name !== undefined && updates.name.trim()) {
+      payload.name = truncateString(updates.name, 80);
+    }
+    if (updates.socialLink !== undefined) {
+      payload.socialLink = truncateString(updates.socialLink, 300);
+    }
+    if (updates.phone !== undefined) {
+      payload.phone = truncateString(updates.phone, 30);
+    }
+    if (updates.headSize !== undefined) {
+      payload.headSize = truncateString(updates.headSize, 60);
+    }
+    if (updates.skinType !== undefined) {
+      payload.skinType = truncateString(updates.skinType, 100);
+    }
+    if (updates.lensNotes !== undefined) {
+      payload.lensNotes = truncateString(updates.lensNotes, 160);
+    }
+    if (updates.notes !== undefined) {
+      payload.notes = truncateString(updates.notes, 1000);
+    }
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'clients', clientId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteClient(workspaceId: string, clientId: string) {
+  const path = `workspaces/${workspaceId}/clients/${clientId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'clients', clientId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

@@ -39,6 +39,27 @@
           "type": "string",
           "enum": ["light", "dark"]
         },
+        "bankId": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "VietQR bank code or payment method identifier."
+        },
+        "bankAccount": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "bankOwner": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "studioDisplayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "confirmTemplateNote": {
+          "type": "string",
+          "maxLength": 400
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -559,6 +580,75 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StudioClient": {
+      "title": "StudioClient",
+      "description": "Returning cosplay/wig/makeup client profile storing contact link, head size, skin type, and lens preferences.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "socialLink": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "headSize": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "skinType": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "lensNotes": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "name",
+        "socialLink",
+        "phone",
+        "headSize",
+        "skinType",
+        "lensNotes",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -589,6 +679,10 @@
     "/workspaces/{workspaceId}/events/{eventId}": {
       "schema": { "$ref": "#/entities/CosplayEvent" },
       "description": "Personal Fes attendance, photoshoot schedules, and event-day notes."
+    },
+    "/workspaces/{workspaceId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/StudioClient" },
+      "description": "Returning client profiles (social link, head size, skin tone, lens notes) scoped to a workspace."
     },
     "/workspaces/{workspaceId}/references/{refId}": {
       "schema": { "$ref": "#/entities/ReferenceImage" },

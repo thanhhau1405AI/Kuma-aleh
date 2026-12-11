@@ -483,3 +483,222 @@ export function buildEventShareText(event: CosplayEvent): string {
   ].filter(Boolean);
   return lines.join('\n');
 }
+
+/**
+ * Exports tasks to a UTF-8 BOM CSV file so Microsoft Excel and Google Sheets
+ * render Vietnamese diacritics cleanly without garbled characters.
+ */
+export function exportTasksToCSV(tasks: CosplayTask[], fileLabel = 'doanh-thu'): void {
+  const escapeCell = (val: string | number) => {
+    const str = String(val ?? '').replace(/\r?\n/g, ' ');
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+
+  const headers = [
+    'Tên đơn hàng',
+    'Khách hàng',
+    'Nhân vật',
+    'Series',
+    'Hạng mục',
+    'Trạng thái đơn',
+    'Hạn giao',
+    'Tổng giá (VNĐ)',
+    'Đã nhận / Cọc (VNĐ)',
+    'Còn thu (VNĐ)',
+    'Trạng thái phí',
+    'Ghi chú phí',
+    'Thời gian làm (phút)',
+  ];
+
+  const rows = tasks.map((t) => {
+    const st = resolvePaymentStatus(t);
+    const collected = st === 'paid' ? t.price : st === 'free' ? 0 : t.deposit || 0;
+    const rem = getRemainingBalance(t);
+    return [
+      t.title,
+      t.clientName || '',
+      t.characterName || '',
+      t.seriesName || '',
+      CATEGORY_LABELS[t.category],
+      STATUS_LABELS[t.status],
+      formatDateTimeVN(t.deadline),
+      t.price || 0,
+      collected,
+      rem,
+      PAYMENT_STATUS_LABELS[st],
+      t.paymentNote || '',
+      t.trackedMinutes || 0,
+    ].map(escapeCell);
+  });
+
+  const csvContent = '\uFEFF' + [headers.map(escapeCell).join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const today = toLocalDateInput(new Date());
+  a.href = url;
+  a.download = `kumo-atelier-${fileLabel}-${today}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export interface PaymentTemplateProfile {
+  studioDisplayName?: string;
+  bankId?: string;
+  bankAccount?: string;
+  bankOwner?: string;
+  confirmTemplateNote?: string;
+}
+
+function stripVietnameseTones(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function buildVietQRUrl(
+  bankId: string | undefined,
+  bankAccount: string | undefined,
+  bankOwner: string | undefined,
+  amount: number,
+  addInfo: string
+): string | null {
+  const code = (bankId || '').trim().toUpperCase();
+  const acc = (bankAccount || '').trim().replace(/\s+/g, '');
+  if (!code || !acc || code === 'MOMO') return null;
+
+  const params = new URLSearchParams();
+  if (amount > 0) params.set('amount', String(Math.round(amount)));
+  const cleanInfo = stripVietnameseTones(addInfo).slice(0, 50);
+  if (cleanInfo) params.set('addInfo', cleanInfo);
+  if (bankOwner?.trim()) {
+    params.set('accountName', stripVietnameseTones(bankOwner).toUpperCase());
+  }
+  return `https://img.vietqr.io/image/${encodeURIComponent(code)}-${encodeURIComponent(acc)}-compact2.png?${params.toString()}`;
+}
+
+export type OrderMessageTemplateKey = 'confirm_order' | 'remind_deposit' | 'wip_review' | 'final_payment';
+
+export function buildOrderMessageTemplate(
+  kind: OrderMessageTemplateKey,
+  task: CosplayTask,
+  prefs: PaymentTemplateProfile
+): { text: string; suggestedAmount: number; transferInfo: string } {
+  const studio = prefs.studioDisplayName?.trim() || 'Kumo Atelier';
+  const clientGreeting = task.clientName ? `Chào ${task.clientName}` : 'Chào bạn';
+  const remaining = getRemainingBalance(task);
+  const suggestedDeposit =
+    task.deposit > 0
+      ? task.deposit
+      : task.price > 0
+      ? Math.round((task.price * 0.5) / 1000) * 1000
+      : 0;
+  const transferInfo = stripVietnameseTones(
+    `${task.clientName || 'Khach'} ${task.characterName || task.title}`
+  ).slice(0, 40);
+
+  const bankBlock =
+    prefs.bankAccount && prefs.bankId
+      ? [
+          `Thông tin chuyển khoản:`,
+          `• Ngân hàng / Ví: ${prefs.bankId}`,
+          `• Số TK: ${prefs.bankAccount}`,
+          prefs.bankOwner ? `• Chủ TK: ${prefs.bankOwner.toUpperCase()}` : null,
+          `• Nội dung CK: ${transferInfo}`,
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : '*(Bạn chưa điền STK — vào Cài đặt để lưu STK & tự tạo mã QR chuyển khoản)*';
+
+  const footerNote =
+    prefs.confirmTemplateNote?.trim() ||
+    'Có thay đổi gì về lịch nhận hoặc yêu cầu chi tiết, bạn cứ nhắn mình sớm nhé!';
+
+  if (kind === 'confirm_order') {
+    const lines = [
+      `${clientGreeting}, ${studio} xác nhận đã nhận lịch đơn của bạn nhé:`,
+      `• Dịch vụ: ${task.title} (${CATEGORY_LABELS[task.category]})`,
+      task.characterName
+        ? `• Nhân vật: ${task.characterName}${task.seriesName ? ` (${task.seriesName})` : ''}`
+        : null,
+      `• Lịch giao / hẹn: ${formatDateTimeVN(task.deadline)}`,
+      task.wigSpecs ? `• Lưu ý Wig: ${task.wigSpecs}` : null,
+      task.makeupSpecs ? `• Lưu ý Makeup: ${task.makeupSpecs}` : null,
+      task.price > 0 ? `• Tổng chi phí dự kiến: ${formatCurrencyVN(task.price)}` : null,
+      suggestedDeposit > 0
+        ? `• Cọc giữ lịch: ${formatCurrencyVN(suggestedDeposit)}`
+        : null,
+      '',
+      bankBlock,
+      '',
+      footerNote,
+    ].filter((x) => x !== null);
+    return {
+      text: lines.join('\n'),
+      suggestedAmount: suggestedDeposit,
+      transferInfo,
+    };
+  }
+
+  if (kind === 'remind_deposit') {
+    const amount = suggestedDeposit > 0 ? suggestedDeposit : remaining;
+    const lines = [
+      `${clientGreeting} ơi, mình nhắn nhắc nhẹ cọc giữ lịch cho đơn "${task.title}" (${formatDateTimeVN(task.deadline)}) nhé!`,
+      amount > 0 ? `• Số tiền cọc giữ slot: ${formatCurrencyVN(amount)}` : null,
+      '',
+      bankBlock,
+      '',
+      'Chuyển khoản xong bạn gửi giúp mình bill để mình chốt lịch làm đúng hạn nha. Cảm ơn bạn nhiều!',
+    ].filter((x) => x !== null);
+    return {
+      text: lines.join('\n'),
+      suggestedAmount: amount,
+      transferInfo,
+    };
+  }
+
+  if (kind === 'wip_review') {
+    const prog = getChecklistProgress(task.checklist);
+    const lines = [
+      `${clientGreeting} ơi, ${studio} gửi bạn cập nhật tiến độ đơn "${task.title}" nè:`,
+      task.characterName ? `• Nhân vật: ${task.characterName}` : null,
+      prog.total > 0 ? `• Tiến độ hiện tại: ${prog.done}/${prog.total} bước (${prog.percent}%)` : null,
+      `• Lịch hẹn giao: ${formatDateTimeVN(task.deadline)}`,
+      '',
+      'Mình gửi kèm ảnh tiến độ (WIP) để bạn xem qua phom dáng nhé. Nếu cần chỉnh nhẹ góc mái hoặc chi tiết nào thì nhắn mình trước khi cố định form nha!',
+    ].filter((x) => x !== null);
+    return {
+      text: lines.join('\n'),
+      suggestedAmount: 0,
+      transferInfo,
+    };
+  }
+
+  // final_payment
+  const st = resolvePaymentStatus(task);
+  const lines = [
+    `${clientGreeting}, đơn "${task.title}" của bạn đã hoàn thiện xong rồi nhé!`,
+    `• Tổng chi phí: ${formatCurrencyVN(task.price)}`,
+    `• Đã cọc / thanh toán trước: ${formatCurrencyVN(st === 'paid' ? task.price : task.deposit)}`,
+    remaining > 0
+      ? `• Số tiền còn lại cần thanh toán: ${formatCurrencyVN(remaining)}`
+      : `• Trạng thái thanh toán: ${PAYMENT_STATUS_LABELS[st]}`,
+    '',
+    remaining > 0 ? bankBlock : null,
+    remaining > 0 ? '' : null,
+    'Bạn nhắn mình thời gian & địa chỉ nhận đồ (hoặc xác nhận giờ hẹn) để mình chuẩn bị gửi thật cẩn thận nhé. Cảm ơn bạn đã tin tưởng!',
+  ].filter((x) => x !== null);
+
+  return {
+    text: lines.join('\n'),
+    suggestedAmount: remaining,
+    transferInfo,
+  };
+}

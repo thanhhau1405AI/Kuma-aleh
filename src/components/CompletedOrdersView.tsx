@@ -1,26 +1,33 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BarChart3,
   CheckCircle2,
+  Copy,
+  Download,
   Edit3,
+  MessageSquareText,
   RotateCcw,
   Search,
-  Share2,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import type { CosplayTask, PaymentStatus } from '../types';
 import { CATEGORY_LABELS, PAYMENT_STATUS_LABELS } from '../types';
 import {
-  buildBillingSummaryText,
+  exportTasksToCSV,
   formatCurrencyVN,
   formatDateTimeVN,
   formatDuration,
   getRemainingBalance,
   resolvePaymentStatus,
+  type OrderMessageTemplateKey,
 } from '../lib/utils';
 import { SafeImage } from './SafeImage';
 
 interface CompletedOrdersViewProps {
   tasks: CosplayTask[];
+  currentUserUid: string;
+  isOwner: boolean;
   onSelectTask: (task: CosplayTask) => void;
   onConfirmPayment: (
     task: CosplayTask,
@@ -32,18 +39,59 @@ interface CompletedOrdersViewProps {
     }
   ) => Promise<void>;
   onReopenTask: (task: CosplayTask) => Promise<void>;
+  onDuplicateTask: (task: CosplayTask) => Promise<void>;
+  onDeleteTask: (task: CosplayTask) => Promise<void>;
+  onOpenMessageTemplates: (task: CosplayTask, initialTab?: OrderMessageTemplateKey) => void;
   onToast: (msg: string) => void;
 }
 
 type BillingFilter = 'all' | 'needs_action' | 'unbilled' | 'pending_money' | 'paid' | 'free';
+type ServiceBucket = 'all' | 'wig' | 'makeup' | 'combo' | 'other';
+
+function getMonthKey(iso: string): string {
+  if (!iso || iso.length < 7) return 'unknown';
+  return iso.slice(0, 7); // YYYY-MM
+}
+
+function formatMonthLabel(monthKey: string): string {
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return 'Khác';
+  const [y, m] = monthKey.split('-');
+  return `T${parseInt(m, 10)}/${y}`;
+}
+
+function matchServiceBucket(task: CosplayTask, bucket: ServiceBucket): boolean {
+  if (bucket === 'all') return true;
+  if (bucket === 'wig') return task.category === 'style_wig';
+  if (bucket === 'makeup') return task.category === 'makeup_test';
+  if (bucket === 'combo') return task.category === 'wig_makeup';
+  return (
+    task.category !== 'style_wig' &&
+    task.category !== 'makeup_test' &&
+    task.category !== 'wig_makeup'
+  );
+}
+
+function getCollectedAmount(t: CosplayTask): number {
+  const st = resolvePaymentStatus(t);
+  if (st === 'paid') return t.price || 0;
+  if (st === 'deposit') return t.deposit || 0;
+  return 0;
+}
 
 export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({
   tasks,
+  currentUserUid,
+  isOwner,
   onSelectTask,
   onConfirmPayment,
   onReopenTask,
+  onDuplicateTask,
+  onDeleteTask,
+  onOpenMessageTemplates,
   onToast,
 }) => {
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [serviceBucket, setServiceBucket] = useState<ServiceBucket>('all');
   const [filter, setFilter] = useState<BillingFilter>('all');
   const [search, setSearch] = useState('');
   const [editingBillingId, setEditingBillingId] = useState<string | null>(null);
@@ -52,12 +100,77 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({
   const [editStatus, setEditStatus] = useState<PaymentStatus>('paid');
   const [editNote, setEditNote] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // All tasks sorted newest first (used for monthly revenue analytics across completed + active deposits)
+  const allMonths = useMemo(() => {
+    const set = new Set<string>();
+    tasks.forEach((t) => {
+      const k = getMonthKey(t.deadline);
+      if (k !== 'unknown') set.add(k);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [tasks]);
+
+  // Monthly revenue chart data (last 6 months that have orders, ascending chronologically)
+  const monthlySeries = useMemo(() => {
+    const bucket = new Map<
+      string,
+      { month: string; collected: number; remaining: number; count: number }
+    >();
+
+    tasks
+      .filter((t) => matchServiceBucket(t, serviceBucket))
+      .forEach((t) => {
+        const m = getMonthKey(t.deadline);
+        if (m === 'unknown') return;
+        const cur = bucket.get(m) || { month: m, collected: 0, remaining: 0, count: 0 };
+        cur.collected += getCollectedAmount(t);
+        cur.remaining += getRemainingBalance(t);
+        cur.count += 1;
+        bucket.set(m, cur);
+      });
+
+    return Array.from(bucket.values())
+      .sort((a, b) => a.month.localeCompare(b.month))
+      .slice(-6);
+  }, [tasks, serviceBucket]);
+
+  const maxMonthlyTotal = useMemo(() => {
+    return Math.max(
+      1,
+      ...monthlySeries.map((m) => m.collected + m.remaining)
+    );
+  }, [monthlySeries]);
+
+  // Category revenue split for the selected month (across all tasks so deposits count too)
+  const categoryBreakdown = useMemo(() => {
+    const scoped = tasks.filter(
+      (t) => selectedMonth === 'all' || getMonthKey(t.deadline) === selectedMonth
+    );
+    const sumBy = (b: ServiceBucket) =>
+      scoped
+        .filter((t) => matchServiceBucket(t, b))
+        .reduce((acc, t) => acc + getCollectedAmount(t), 0);
+
+    return {
+      wig: sumBy('wig'),
+      makeup: sumBy('makeup'),
+      combo: sumBy('combo'),
+      other: sumBy('other'),
+      totalAllCollected: scoped.reduce((acc, t) => acc + getCollectedAmount(t), 0),
+      totalAllRemaining: scoped.reduce((acc, t) => acc + getRemainingBalance(t), 0),
+      totalOrderCount: scoped.length,
+    };
+  }, [tasks, selectedMonth]);
 
   const completedTasks = useMemo(() => {
     return tasks
       .filter((t) => t.status === 'done' || t.status === 'archived')
+      .filter((t) => selectedMonth === 'all' || getMonthKey(t.deadline) === selectedMonth)
+      .filter((t) => matchServiceBucket(t, serviceBucket))
       .sort((a, b) => new Date(b.deadline).getTime() - new Date(a.deadline).getTime());
-  }, [tasks]);
+  }, [tasks, selectedMonth, serviceBucket]);
 
   const metrics = useMemo(() => {
     let collected = 0;
@@ -110,6 +223,24 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({
       );
     });
   }, [completedTasks, filter, search]);
+
+  const handleExportCSV = (scope: 'filtered' | 'all_month') => {
+    const target =
+      scope === 'filtered'
+        ? filtered
+        : tasks.filter(
+            (t) =>
+              (selectedMonth === 'all' || getMonthKey(t.deadline) === selectedMonth) &&
+              matchServiceBucket(t, serviceBucket)
+          );
+    if (target.length === 0) {
+      onToast('Không có đơn nào trong bộ lọc hiện tại để xuất file.');
+      return;
+    }
+    const label = selectedMonth === 'all' ? 'tat-ca' : selectedMonth;
+    exportTasksToCSV(target, label);
+    onToast(`Đã xuất file Excel/CSV gồm ${target.length} đơn hàng!`);
+  };
 
   const openBillingEditor = (task: CosplayTask) => {
     setEditingBillingId(task.id);
@@ -176,20 +307,6 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({
     }
   };
 
-  const handleShareBill = async (task: CosplayTask) => {
-    const text = buildBillingSummaryText(task);
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: `Chi phí: ${task.title}`, text });
-        return;
-      }
-      await navigator.clipboard.writeText(text);
-      onToast('Đã sao chép tóm tắt chi phí để gửi khách qua Zalo/Messenger!');
-    } catch {
-      onToast('Không thể sao chép tự động.');
-    }
-  };
-
   const statusTone = (st: PaymentStatus) => {
     switch (st) {
       case 'paid':
@@ -206,17 +323,182 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-900 dark:text-white">
-          Đơn đã hoàn thành &amp; Đối soát phí
-        </h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Kiểm tra lại toàn bộ đơn style wig, makeup, phụ kiện đã giao để chắc chắn không bỏ sót đơn nào chưa tính phí hoặc chưa thu đủ tiền.
-        </p>
+      {/* Header + Month Picker + Excel/CSV Export */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-900 dark:text-white">
+            Doanh thu, Đối soát phí &amp; Đơn hoàn thành
+          </h1>
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Theo dõi tổng tiền thu thực tế theo tháng, lọc riêng mảng Wig / Makeup và xuất file Excel/CSV đối soát trong 1 chạm.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            aria-label="Lọc theo tháng"
+            className="min-h-[42px] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100"
+          >
+            <option value="all">Tất cả các tháng</option>
+            {allMonths.map((m) => (
+              <option key={m} value={m}>
+                Tháng {m.slice(5)}/{m.slice(0, 4)}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => handleExportCSV('all_month')}
+            className="min-h-[42px] px-4 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Xuất Excel / CSV</span>
+          </button>
+        </div>
       </div>
 
-      {/* 4-Column Financial Reconciliation Strip */}
+      {/* Monthly Revenue Analytics & Service Split */}
+      <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Thống kê doanh thu theo tháng ({selectedMonth === 'all' ? 'Toàn thời gian' : formatMonthLabel(selectedMonth)})
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800 overflow-x-auto">
+            {(
+              [
+                { key: 'all', label: 'Tất cả mảng' },
+                { key: 'wig', label: 'Mảng Wig' },
+                { key: 'makeup', label: 'Mảng Makeup' },
+                { key: 'combo', label: 'Combo' },
+                { key: 'other', label: 'Đồ / Prop' },
+              ] as { key: ServiceBucket; label: string }[]
+            ).map((item) => {
+              const active = serviceBucket === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setServiceBucket(item.key)}
+                  className={`min-h-[32px] px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white shadow-xs'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Service Revenue Breakdown Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 p-3.5">
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Thực thu mảng Wig</p>
+            <p className="mt-1 font-mono text-base sm:text-lg font-bold text-indigo-700 dark:text-indigo-400">
+              {formatCurrencyVN(categoryBreakdown.wig)}
+            </p>
+          </div>
+          <div className="rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 p-3.5">
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Thực thu mảng Makeup</p>
+            <p className="mt-1 font-mono text-base sm:text-lg font-bold text-rose-600 dark:text-rose-400">
+              {formatCurrencyVN(categoryBreakdown.makeup)}
+            </p>
+          </div>
+          <div className="rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 p-3.5">
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Combo Wig + Makeup</p>
+            <p className="mt-1 font-mono text-base sm:text-lg font-bold text-violet-700 dark:text-violet-400">
+              {formatCurrencyVN(categoryBreakdown.combo)}
+            </p>
+          </div>
+          <div className="rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 p-3.5">
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              Tổng đã thu (gồm cọc)
+            </p>
+            <p className="mt-1 font-mono text-base sm:text-lg font-bold text-emerald-600 dark:text-emerald-400">
+              {formatCurrencyVN(categoryBreakdown.totalAllCollected)}
+            </p>
+          </div>
+        </div>
+
+        {/* Clean 6-Month Bar Comparison */}
+        {monthlySeries.length > 0 && (
+          <div className="space-y-2.5 pt-1">
+            <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
+              <span>Biểu đồ 6 tháng gần nhất (bấm vào từng tháng để lọc nhanh)</span>
+              <span className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block" />
+                  Đã thu
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-amber-400 inline-block" />
+                  Còn thu
+                </span>
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {monthlySeries.map((m) => {
+                const collectedPct = Math.round((m.collected / maxMonthlyTotal) * 100);
+                const remainingPct = Math.round((m.remaining / maxMonthlyTotal) * 100);
+                const isSelected = selectedMonth === m.month;
+
+                return (
+                  <button
+                    key={m.month}
+                    type="button"
+                    onClick={() =>
+                      setSelectedMonth(isSelected ? 'all' : m.month)
+                    }
+                    className={`w-full rounded-xl px-3 py-2 text-left transition-colors cursor-pointer flex items-center gap-3 ${
+                      isSelected
+                        ? 'bg-indigo-50/80 dark:bg-indigo-950/40 ring-1 ring-indigo-500/40'
+                        : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
+                    }`}
+                  >
+                    <span className="w-16 shrink-0 font-mono text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                      {formatMonthLabel(m.month)}
+                    </span>
+
+                    <div className="flex-1 h-3 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden flex">
+                      {collectedPct > 0 && (
+                        <div
+                          className="h-full bg-emerald-600 dark:bg-emerald-500 transition-all"
+                          style={{ width: `${collectedPct}%` }}
+                        />
+                      )}
+                      {remainingPct > 0 && (
+                        <div
+                          className="h-full bg-amber-400 dark:bg-amber-500 transition-all"
+                          style={{ width: `${remainingPct}%` }}
+                        />
+                      )}
+                    </div>
+
+                    <div className="w-36 sm:w-44 text-right shrink-0 font-mono text-xs">
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                        {formatCurrencyVN(m.collected)}
+                      </span>
+                      <span className="text-[10px] text-zinc-400 ml-1.5">({m.count} đơn)</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 4-Column Financial Reconciliation Strip for Completed Orders */}
       <div className="grid grid-cols-2 lg:grid-cols-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y sm:divide-y-0 divide-x-0 sm:divide-x divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
         <div className="p-5">
           <p className="text-xs text-zinc-500 dark:text-zinc-400">Đơn đã hoàn thành</p>
@@ -255,7 +537,7 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({
         </div>
 
         <div className="p-5 border-l border-zinc-200 dark:border-zinc-800 sm:border-l-0">
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">Doanh thu đã thu</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">Đã thu đơn hoàn thành</p>
           <p className="mt-2 font-mono text-2xl sm:text-3xl font-bold text-emerald-600 dark:text-emerald-400">
             {formatCurrencyVN(metrics.collected)}
           </p>
@@ -499,7 +781,7 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({
                         className="min-h-[38px] px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
-                        <span>Sửa giá / trạng thái phí</span>
+                        <span>Sửa giá / phí</span>
                       </button>
 
                       {pStatus === 'unbilled' && (
@@ -509,30 +791,90 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({
                           onClick={() => void handleMarkFree(task)}
                           className="min-h-[38px] px-3 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
                         >
-                          Đánh dấu nội bộ / miễn phí
+                          Nội bộ / Miễn phí
                         </button>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => void handleShareBill(task)}
+                        onClick={() => onOpenMessageTemplates(task, 'final_payment')}
                         className="min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        <Share2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                        <span>Gửi hóa đơn</span>
+                        <MessageSquareText className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                        <span>Tin nhắn &amp; QR</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setSavingId(task.id);
+                          try {
+                            await onDuplicateTask(task);
+                          } finally {
+                            setSavingId(null);
+                          }
+                        }}
+                        title="Nhân bản thành đơn mới (1 chạm)"
+                        className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-zinc-500 hover:text-indigo-700 dark:hover:text-indigo-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Nhân bản</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => void onReopenTask(task)}
                         title="Mở lại đơn sang Đang làm"
-                        className="min-h-[38px] px-3 rounded-xl text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Mở lại</span>
                       </button>
+
+                      {(isOwner || task.createdBy === currentUserUid) &&
+                        (confirmDeleteId === task.id ? (
+                          <div className="inline-flex items-center gap-1.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-2.5 py-1">
+                            <span className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                              Xóa đơn?
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 cursor-pointer"
+                            >
+                              Hủy
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setSavingId(task.id);
+                                try {
+                                  await onDeleteTask(task);
+                                  setConfirmDeleteId(null);
+                                } finally {
+                                  setSavingId(null);
+                                }
+                              }}
+                              className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+                            >
+                              {isBusy ? '...' : 'Xóa'}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(task.id)}
+                            title="Xóa đơn này"
+                            className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Xóa</span>
+                          </button>
+                        ))}
                     </div>
                   </div>
                 )}

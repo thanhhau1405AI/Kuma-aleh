@@ -34,6 +34,26 @@ export interface UserProfile {
   notifyBeforeHours: number;
   enableBrowserAlerts: boolean;
   theme: 'light' | 'dark';
+  bankId?: string;
+  bankAccount?: string;
+  bankOwner?: string;
+  studioDisplayName?: string;
+  confirmTemplateNote?: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface StudioClient {
+  id: string;
+  workspaceId: string;
+  name: string;
+  socialLink: string;
+  phone: string;
+  headSize: string;
+  skinType: string;
+  lensNotes: string;
+  notes: string;
+  createdBy: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -163,10 +183,31 @@ export type ActiveTab =
   | 'events'
   | 'create'
   | 'completed'
+  | 'clients'
   | 'deadlines'
   | 'gallery'
   | 'team'
   | 'reminders';
+
+export const VIETQR_BANKS: { code: string; name: string }[] = [
+  { code: 'VCB', name: 'Vietcombank (VCB)' },
+  { code: 'TCB', name: 'Techcombank (TCB)' },
+  { code: 'MB', name: 'MB Bank (MB)' },
+  { code: 'ACB', name: 'ACB' },
+  { code: 'BIDV', name: 'BIDV' },
+  { code: 'ICB', name: 'VietinBank (ICB)' },
+  { code: 'VPB', name: 'VPBank (VPB)' },
+  { code: 'TPB', name: 'TPBank (TPB)' },
+  { code: 'VBA', name: 'Agribank (VBA)' },
+  { code: 'STB', name: 'Sacombank (STB)' },
+  { code: 'VIB', name: 'VIB' },
+  { code: 'OCB', name: 'OCB' },
+  { code: 'HDB', name: 'HDBank' },
+  { code: 'SHB', name: 'SHB' },
+  { code: 'TIMO', name: 'Timo / BVBank' },
+  { code: 'CAKE', name: 'CAKE by VPBank' },
+  { code: 'MOMO', name: 'Ví MoMo (chỉ hiện số ĐT)' },
+];
 
 export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   fes: 'Đi Fes / Lễ hội',

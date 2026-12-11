@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   MapPin,
   Pencil,
   Plus,
@@ -143,6 +144,10 @@ export const EventsCalendarView: React.FC<EventsCalendarViewProps> = ({
   const [newPackingText, setNewPackingText] = useState('');
   const [savingForm, setSavingForm] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDeleteEventId, setConfirmDeleteEventId] = useState<string | null>(null);
+  const [deletingEventId, setDeletingEventId] = useState<string | null>(null);
+  const [duplicatingEventId, setDuplicatingEventId] = useState<string | null>(null);
+  const [confirmDeleteInModal, setConfirmDeleteInModal] = useState(false);
 
   const openCreateForm = (type: EventType, targetDate?: string) => {
     const dt = targetDate || selectedDate || todayStr;
@@ -199,6 +204,7 @@ export const EventsCalendarView: React.FC<EventsCalendarViewProps> = ({
     setFormOpen(false);
     setEditingEvent(null);
     setFormError(null);
+    setConfirmDeleteInModal(false);
     if (onClearInitialForm) onClearInitialForm();
   };
 
@@ -467,6 +473,49 @@ export const EventsCalendarView: React.FC<EventsCalendarViewProps> = ({
       item.id === itemId ? { ...item, done: !item.done } : item
     );
     await onUpdateEvent(ev.id, { packingChecklist: nextList });
+  };
+
+  const handleDuplicateEvent = async (ev: CosplayEvent) => {
+    setDuplicatingEventId(ev.id);
+    try {
+      const shiftPlusOneDay = (dateStr: string): string => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+        const [y, m, d] = dateStr.split('-').map(Number);
+        const next = new Date(y, m - 1, d + 1);
+        return toLocalDateInput(next);
+      };
+      const nextDate = shiftPlusOneDay(ev.eventDate);
+      const nextEndDate = ev.endDate ? shiftPlusOneDay(ev.endDate) : '';
+      await onCreateEvent({
+        eventType: ev.eventType,
+        title: `${ev.title} (Ngày tiếp)`,
+        eventDate: nextDate,
+        endDate: nextEndDate,
+        startTime: ev.startTime || '',
+        location: ev.location || '',
+        characterName: ev.characterName || '',
+        seriesName: ev.seriesName || '',
+        roleOrPlan: ev.roleOrPlan || '',
+        companions: ev.companions || '',
+        dayNote: ev.dayNote || '',
+        status: ev.eventType === 'note_day' ? 'confirmed' : 'planned',
+        reminderHoursBefore: ev.reminderHoursBefore || 24,
+        packingChecklist: (ev.packingChecklist || []).map((item, idx) => ({
+          id: generateSafeId(`pkd${idx}`),
+          text: item.text,
+          done: false,
+        })),
+      });
+      const [sy, sm] = nextDate.split('-').map(Number);
+      if (sy && sm) {
+        setViewYear(sy);
+        setViewMonth(sm - 1);
+      }
+      setSelectedDate(nextDate);
+      onToast(`Đã nhân bản lịch sang ngày ${formatDateOnlyVN(nextDate)}!`);
+    } finally {
+      setDuplicatingEventId(null);
+    }
   };
 
   const handleShareEvent = async (ev: CosplayEvent) => {
@@ -772,6 +821,16 @@ export const EventsCalendarView: React.FC<EventsCalendarViewProps> = ({
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
+                            disabled={duplicatingEventId === ev.id}
+                            onClick={() => void handleDuplicateEvent(ev)}
+                            title="Nhân bản sang ngày hôm sau (+1 ngày)"
+                            aria-label="Nhân bản sự kiện sang ngày hôm sau"
+                            className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-zinc-500 hover:text-indigo-700 dark:hover:text-indigo-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openEditForm(ev)}
                             aria-label="Sửa sự kiện"
                             className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
@@ -872,19 +931,47 @@ export const EventsCalendarView: React.FC<EventsCalendarViewProps> = ({
                           <Share2 className="w-3.5 h-3.5" />
                           Chia sẻ
                         </button>
-                        {canManage && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await onDeleteEvent(ev.id);
-                              onToast('Đã xóa sự kiện khỏi lịch.');
-                            }}
-                            className="font-medium text-red-600 dark:text-red-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Xóa
-                          </button>
-                        )}
+                        {canManage &&
+                          (confirmDeleteEventId === ev.id ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-2 py-0.5">
+                              <span className="text-red-700 dark:text-red-300 font-medium">
+                                Xóa lịch này?
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteEventId(null)}
+                                className="px-1.5 py-0.5 rounded bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingEventId === ev.id}
+                                onClick={async () => {
+                                  setDeletingEventId(ev.id);
+                                  try {
+                                    await onDeleteEvent(ev.id);
+                                    setConfirmDeleteEventId(null);
+                                    onToast('Đã xóa sự kiện khỏi lịch.');
+                                  } finally {
+                                    setDeletingEventId(null);
+                                  }
+                                }}
+                                className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-60 cursor-pointer"
+                              >
+                                {deletingEventId === ev.id ? '...' : 'Xóa'}
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteEventId(ev.id)}
+                              className="font-medium text-red-600 dark:text-red-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa lịch
+                            </button>
+                          ))}
                       </div>
                     </div>
                   );
@@ -1097,6 +1184,16 @@ export const EventsCalendarView: React.FC<EventsCalendarViewProps> = ({
                     >
                       <button
                         type="button"
+                        disabled={duplicatingEventId === ev.id}
+                        onClick={() => void handleDuplicateEvent(ev)}
+                        title="Nhân bản sang ngày hôm sau (+1 ngày)"
+                        aria-label="Nhân bản sự kiện sang ngày hôm sau"
+                        className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-zinc-500 hover:text-indigo-700 dark:hover:text-indigo-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Copy className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEditForm(ev)}
                         title="Chỉnh sửa"
                         className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
@@ -1114,6 +1211,45 @@ export const EventsCalendarView: React.FC<EventsCalendarViewProps> = ({
                       >
                         <CalendarPlus className="w-4 h-4" />
                       </button>
+                      {(isOwner || ev.createdBy === currentUserUid) &&
+                        (confirmDeleteEventId === ev.id ? (
+                          <div className="inline-flex items-center gap-1 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-2 py-1">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteEventId(null)}
+                              className="px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 cursor-pointer"
+                            >
+                              Hủy
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingEventId === ev.id}
+                              onClick={async () => {
+                                setDeletingEventId(ev.id);
+                                try {
+                                  await onDeleteEvent(ev.id);
+                                  setConfirmDeleteEventId(null);
+                                  onToast('Đã xóa sự kiện khỏi lịch.');
+                                } finally {
+                                  setDeletingEventId(null);
+                                }
+                              }}
+                              className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+                            >
+                              {deletingEventId === ev.id ? '...' : 'Xóa'}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteEventId(ev.id)}
+                            title="Xóa lịch này (đổi lịch / không đi nữa)"
+                            aria-label="Xóa lịch này"
+                            className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        ))}
                     </div>
                   </div>
                 </div>
@@ -1493,28 +1629,75 @@ export const EventsCalendarView: React.FC<EventsCalendarViewProps> = ({
               )}
 
               {/* Footer */}
-              <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={closeForm}
-                  className="min-h-[42px] px-4 rounded-xl border border-zinc-200 dark:border-zinc-700 text-sm font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingForm}
-                  className="min-h-[42px] px-5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>
-                    {savingForm
-                      ? 'Đang lưu...'
-                      : editingEvent
-                      ? 'Lưu thay đổi'
-                      : 'Lưu vào Lịch cá nhân'}
-                  </span>
-                </button>
+              <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2.5">
+                <div>
+                  {editingEvent &&
+                    (isOwner || editingEvent.createdBy === currentUserUid) &&
+                    (confirmDeleteInModal ? (
+                      <div className="inline-flex items-center gap-1.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-2.5 py-1.5">
+                        <span className="text-xs font-medium text-red-700 dark:text-red-300">
+                          Xóa lịch này?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteInModal(false)}
+                          className="px-2 py-0.5 rounded-md text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 cursor-pointer"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingEventId === editingEvent.id}
+                          onClick={async () => {
+                            setDeletingEventId(editingEvent.id);
+                            try {
+                              await onDeleteEvent(editingEvent.id);
+                              onToast('Đã xóa sự kiện khỏi lịch.');
+                              closeForm();
+                            } finally {
+                              setDeletingEventId(null);
+                            }
+                          }}
+                          className="px-2.5 py-0.5 rounded-md text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+                        >
+                          {deletingEventId === editingEvent.id ? '...' : 'Xóa ngay'}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteInModal(true)}
+                        className="min-h-[42px] px-3 rounded-xl text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>Xóa lịch này</span>
+                      </button>
+                    ))}
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={closeForm}
+                    className="min-h-[42px] px-4 rounded-xl border border-zinc-200 dark:border-zinc-700 text-sm font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingForm}
+                    className="min-h-[42px] px-5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>
+                      {savingForm
+                        ? 'Đang lưu...'
+                        : editingEvent
+                        ? 'Lưu thay đổi'
+                        : 'Lưu vào Lịch cá nhân'}
+                    </span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

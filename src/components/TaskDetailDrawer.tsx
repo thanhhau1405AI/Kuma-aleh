@@ -5,10 +5,12 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   Edit3,
   ImagePlus,
   Link as LinkIcon,
   Loader2,
+  MessageSquareText,
   Pause,
   Play,
   Plus,
@@ -46,6 +48,7 @@ import {
   getCountdown,
   getRemainingBalance,
   resolvePaymentStatus,
+  type OrderMessageTemplateKey,
 } from '../lib/utils';
 import { isLocalImageUri } from '../lib/localImageVault';
 import { SafeImage } from './SafeImage';
@@ -58,6 +61,8 @@ interface TaskDetailDrawerProps {
   canEditAll: boolean;
   onClose: () => void;
   onEdit: () => void;
+  onDuplicate: () => Promise<void>;
+  onOpenMessageTemplates: (initialTab?: OrderMessageTemplateKey) => void;
   onDelete: () => Promise<void>;
   onUpdateStatus: (status: TaskStatus) => Promise<void>;
   onUpdateChecklist: (checklist: CosplayTask['checklist']) => Promise<void>;
@@ -87,6 +92,8 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   canEditAll,
   onClose,
   onEdit,
+  onDuplicate,
+  onOpenMessageTemplates,
   onDelete,
   onUpdateStatus,
   onUpdateChecklist,
@@ -121,6 +128,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const [refCaption, setRefCaption] = useState('');
   const [refKind, setRefKind] = useState<ReferenceKind>('reference');
   const [uploadingRef, setUploadingRef] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -295,6 +303,23 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              disabled={duplicating}
+              onClick={async () => {
+                setDuplicating(true);
+                try {
+                  await onDuplicate();
+                } finally {
+                  setDuplicating(false);
+                }
+              }}
+              title="Nhân bản đơn này (1 chạm)"
+              aria-label="Nhân bản đơn này"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-zinc-600 dark:text-zinc-300 hover:text-indigo-700 dark:hover:text-indigo-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
             {canEditAll && (
               <button
                 type="button"
@@ -303,6 +328,21 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
               >
                 <Edit3 className="w-4 h-4" />
+              </button>
+            )}
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete((prev) => !prev)}
+                title="Xóa đơn này"
+                aria-label="Xóa đơn này"
+                className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                  confirmDelete
+                    ? 'bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400'
+                    : 'text-zinc-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30'
+                }`}
+              >
+                <Trash2 className="w-4 h-4" />
               </button>
             )}
             <button
@@ -315,6 +355,34 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Inline Top Delete Confirmation Banner */}
+        {canDelete && confirmDelete && (
+          <div className="px-5 sm:px-6 py-3 bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-900 flex items-center justify-between gap-3 shrink-0">
+            <span className="text-xs font-medium text-red-700 dark:text-red-300">
+              Xóa vĩnh viễn đơn này (ghi nhầm / hủy lịch)?
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onDelete();
+                  onClose();
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700 cursor-pointer"
+              >
+                Xóa ngay
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6">
@@ -339,15 +407,23 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               </div>
             </div>
 
-            {/* Quick Action Bar: Share + Apple Calendar */}
+            {/* Quick Action Bar: Message Templates & QR + Share + Apple Calendar */}
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-zinc-200/80 dark:border-zinc-800">
               <button
                 type="button"
+                onClick={() => onOpenMessageTemplates('confirm_order')}
+                className="min-h-[40px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 px-3 text-xs font-medium text-white whitespace-nowrap cursor-pointer"
+              >
+                <MessageSquareText className="w-3.5 h-3.5" />
+                Mẫu tin chốt &amp; QR
+              </button>
+              <button
+                type="button"
                 onClick={() => void handleShareProgress()}
-                className="min-h-[40px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 px-3 text-xs font-medium text-zinc-800 dark:text-zinc-100 whitespace-nowrap cursor-pointer"
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 px-3 text-xs font-medium text-zinc-800 dark:text-zinc-100 whitespace-nowrap cursor-pointer"
               >
                 <Share2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                Chia sẻ tiến độ
+                Tiến độ
               </button>
               <button
                 type="button"
@@ -355,10 +431,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   downloadTaskICS(task);
                   onToast('Đã tải lịch .ics — mở tệp trên iPhone để thêm báo thức Apple Calendar.');
                 }}
-                className="min-h-[40px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 px-3 text-xs font-medium text-zinc-800 dark:text-zinc-100 whitespace-nowrap cursor-pointer"
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 px-3 text-xs font-medium text-zinc-800 dark:text-zinc-100 whitespace-nowrap cursor-pointer"
               >
                 <CalendarPlus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                Thêm vào Lịch iPhone
+                Lịch iPhone
               </button>
             </div>
           </div>
@@ -491,6 +567,18 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     Đánh dấu miễn phí / nội bộ
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenMessageTemplates(
+                      paymentStatus === 'deposit' ? 'final_payment' : 'remind_deposit'
+                    )
+                  }
+                  className="min-h-[36px] px-3 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950/60 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <MessageSquareText className="w-3.5 h-3.5" />
+                  Nhắc cọc &amp; QR
+                </button>
                 {task.price > 0 && (
                   <button
                     type="button"
@@ -498,7 +586,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     className="min-h-[36px] px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Share2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    Gửi hóa đơn
+                    Sao chép hóa đơn
                   </button>
                 )}
               </div>

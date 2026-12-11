@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
+  Copy,
   Image as ImageIcon,
   LayoutGrid,
   List,
@@ -13,6 +14,7 @@ import {
   Search,
   Sparkles,
   StickyNote,
+  Trash2,
   Wallet,
   Wand2,
 } from 'lucide-react';
@@ -636,9 +638,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 interface TasksBoardViewProps {
   tasks: CosplayTask[];
   nowMs: number;
+  currentUserUid: string;
+  isOwner: boolean;
   onCreateTask: (presetCategory?: TaskCategory) => void;
   onSelectTask: (task: CosplayTask) => void;
   onQuickStatusChange: (task: CosplayTask, nextStatus: TaskStatus) => Promise<void>;
+  onDuplicateTask: (task: CosplayTask) => Promise<void>;
+  onDeleteTask: (task: CosplayTask) => Promise<void>;
   onOpenCompleted: () => void;
 }
 
@@ -652,14 +658,21 @@ const ACTIVE_BOARD_COLUMNS: { key: TaskStatus; label: string; next?: TaskStatus 
 export const TasksBoardView: React.FC<TasksBoardViewProps> = ({
   tasks,
   nowMs,
+  currentUserUid,
+  isOwner,
   onCreateTask,
   onSelectTask,
   onQuickStatusChange,
+  onDuplicateTask,
+  onDeleteTask,
   onOpenCompleted,
 }) => {
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
   const [categoryFilter, setCategoryFilter] = useState<'all' | TaskCategory>('all');
   const [search, setSearch] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -834,18 +847,93 @@ export const TasksBoardView: React.FC<TasksBoardViewProps> = ({
                           )}
 
                           <div className="p-4 space-y-2.5">
-                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                              <span
-                                className={
-                                  isMakeup
-                                    ? 'font-medium text-rose-700 dark:text-rose-400'
-                                    : 'font-medium text-indigo-700 dark:text-indigo-400'
-                                }
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                                <span
+                                  className={
+                                    isMakeup
+                                      ? 'font-medium text-rose-700 dark:text-rose-400'
+                                      : 'font-medium text-indigo-700 dark:text-indigo-400'
+                                  }
+                                >
+                                  {CATEGORY_LABELS[task.category]}
+                                </span>
+                                {task.characterName ? ` · ${task.characterName}` : ''}
+                              </p>
+
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={duplicatingId === task.id}
+                                  title="Nhân bản đơn nhanh (1 chạm)"
+                                  aria-label="Nhân bản đơn này"
+                                  onClick={async (e) => {
+                                    e.stopPropagation();
+                                    setDuplicatingId(task.id);
+                                    try {
+                                      await onDuplicateTask(task);
+                                    } finally {
+                                      setDuplicatingId(null);
+                                    }
+                                  }}
+                                  className="p-1.5 -m-0.5 rounded-lg text-zinc-400 hover:text-indigo-700 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                {(isOwner || task.createdBy === currentUserUid) && (
+                                  <button
+                                    type="button"
+                                    title="Xóa đơn này"
+                                    aria-label="Xóa đơn này"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setConfirmDeleteId(
+                                        confirmDeleteId === task.id ? null : task.id
+                                      );
+                                    }}
+                                    className="p-1.5 -m-0.5 rounded-lg text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer shrink-0"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {confirmDeleteId === task.id && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3 py-2 flex items-center justify-between gap-2"
                               >
-                                {CATEGORY_LABELS[task.category]}
-                              </span>
-                              {task.characterName ? ` · ${task.characterName}` : ''}
-                            </p>
+                                <span className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                                  Xóa đơn này?
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="px-2 py-1 rounded-lg text-[11px] font-medium text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 cursor-pointer"
+                                  >
+                                    Hủy
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === task.id}
+                                    onClick={async () => {
+                                      setDeletingId(task.id);
+                                      try {
+                                        await onDeleteTask(task);
+                                        setConfirmDeleteId(null);
+                                      } finally {
+                                        setDeletingId(null);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+                                  >
+                                    {deletingId === task.id ? 'Đang xóa...' : 'Xóa'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
 
                             <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 leading-snug line-clamp-2">
                               {task.title}
@@ -942,12 +1030,13 @@ export const TasksBoardView: React.FC<TasksBoardViewProps> = ({
                 <th className="py-3 px-4">Tính phí</th>
                 <th className="py-3 px-4 text-right">Checklist</th>
                 <th className="py-3 px-4 text-right">Đếm ngược</th>
+                <th className="py-3 px-4 text-right">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-xs text-zinc-500">
+                  <td colSpan={7} className="py-10 text-center text-xs text-zinc-500">
                     Không có công việc nào khớp bộ lọc hiện tại.
                   </td>
                 </tr>
@@ -956,6 +1045,7 @@ export const TasksBoardView: React.FC<TasksBoardViewProps> = ({
                   const cd = getCountdown(task.deadline, task.status, nowMs);
                   const prog = getChecklistProgress(task.checklist);
                   const pStatus = resolvePaymentStatus(task);
+                  const canDelete = isOwner || task.createdBy === currentUserUid;
                   return (
                     <tr
                       key={task.id}
@@ -1007,6 +1097,69 @@ export const TasksBoardView: React.FC<TasksBoardViewProps> = ({
                         >
                           {cd.compactLabel}
                         </span>
+                      </td>
+                      <td
+                        className="py-3.5 px-4 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            disabled={duplicatingId === task.id}
+                            title="Nhân bản đơn nhanh (1 chạm)"
+                            aria-label="Nhân bản đơn này"
+                            onClick={async () => {
+                              setDuplicatingId(task.id);
+                              try {
+                                await onDuplicateTask(task);
+                              } finally {
+                                setDuplicatingId(null);
+                              }
+                            }}
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-zinc-400 hover:text-indigo-700 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Copy className="w-4 h-4" />
+                          </button>
+
+                          {canDelete &&
+                            (confirmDeleteId === task.id ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-2 py-1 rounded-lg text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 cursor-pointer"
+                                >
+                                  Hủy
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === task.id}
+                                  onClick={async () => {
+                                    setDeletingId(task.id);
+                                    try {
+                                      await onDeleteTask(task);
+                                      setConfirmDeleteId(null);
+                                    } finally {
+                                      setDeletingId(null);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+                                >
+                                  {deletingId === task.id ? '...' : 'Xóa'}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                title="Xóa đơn này"
+                                aria-label="Xóa đơn này"
+                                onClick={() => setConfirmDeleteId(task.id)}
+                                className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            ))}
+                        </div>
                       </td>
                     </tr>
                   );

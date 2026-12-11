@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import {
   Bell,
+  BookUser,
   CalendarDays,
   CheckCircle2,
   Clock,
@@ -35,9 +36,11 @@ import {
 } from './lib/localImageVault';
 import {
   addReferenceImage,
+  createClient,
   createEvent,
   createTask,
   createTeamWorkspace,
+  deleteClient,
   deleteEvent,
   deleteReferenceImage,
   deleteTask,
@@ -45,6 +48,7 @@ import {
   joinTeamByInviteCode,
   removeWorkspaceMember,
   seedStarterCosplayData,
+  updateClientFields,
   updateEventFields,
   updateMemberRole,
   updateOwnSpecialty,
@@ -52,7 +56,12 @@ import {
   updateUserPreferences,
   type CreateTaskInput,
 } from './lib/firestoreService';
-import { resolvePaymentStatus, toLocalDateInput } from './lib/utils';
+import {
+  resolvePaymentStatus,
+  toLocalDateInput,
+  toLocalDateTimeInput,
+  type OrderMessageTemplateKey,
+} from './lib/utils';
 import { useDeadlineNotifications } from './hooks/usePWAInstall';
 import type {
   ActiveTab,
@@ -62,6 +71,7 @@ import type {
   PaymentStatus,
   ReferenceImage,
   ReferenceKind,
+  StudioClient,
   TaskCategory,
   TaskStatus,
   TeamActivity,
@@ -72,11 +82,13 @@ import type {
 } from './types';
 import { PAYMENT_STATUS_LABELS, REFERENCE_KIND_LABELS, STATUS_LABELS } from './types';
 import { AuthView } from './components/AuthView';
+import { ClientsView } from './components/ClientsView';
 import { CompletedOrdersView } from './components/CompletedOrdersView';
 import { CreateOrderWizard } from './components/CreateOrderWizard';
 import { DeadlinesView } from './components/DeadlinesView';
 import { EventsCalendarView } from './components/EventsCalendarView';
 import { GalleryView } from './components/GalleryView';
+import { MessageTemplatesModal } from './components/MessageTemplatesModal';
 import { OverviewView, TasksBoardView } from './components/OverviewAndBoard';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { RemindersSettingsView } from './components/RemindersSettingsView';
@@ -94,8 +106,9 @@ const NAV_ITEMS: {
   { key: 'overview', label: 'Tổng quan', shortLabel: 'Tổng quan', section: 'work', icon: LayoutDashboard },
   { key: 'tasks', label: 'Đơn hàng & Công việc', shortLabel: 'Đơn hàng', section: 'work', icon: KanbanSquare },
   { key: 'events', label: 'Lịch Fes & Shoot', shortLabel: 'Fes/Shoot', section: 'personal', icon: CalendarDays },
-  { key: 'completed', label: 'Hoàn thành & Phí', shortLabel: 'Đối soát', section: 'work', icon: CheckCircle2 },
+  { key: 'completed', label: 'Doanh thu & Đối soát', shortLabel: 'Đối soát', section: 'work', icon: CheckCircle2 },
   { key: 'deadlines', label: 'Đếm ngược hạn', shortLabel: 'Deadline', section: 'tools', icon: Clock },
+  { key: 'clients', label: 'Sổ khách quen', shortLabel: 'Khách quen', section: 'work', icon: BookUser },
   { key: 'gallery', label: 'Kho ảnh mẫu', shortLabel: 'Ảnh mẫu', section: 'tools', icon: Images },
   { key: 'team', label: 'Team & Chia sẻ', shortLabel: 'Team', section: 'tools', icon: Users },
   { key: 'reminders', label: 'Nhắc nhở & Cài đặt', shortLabel: 'Cài đặt', section: 'tools', icon: Bell },
@@ -112,6 +125,7 @@ export default function App() {
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [tasks, setTasks] = useState<CosplayTask[]>([]);
   const [events, setEvents] = useState<CosplayEvent[]>([]);
+  const [clients, setClients] = useState<StudioClient[]>([]);
   const [references, setReferences] = useState<ReferenceImage[]>([]);
   const [activities, setActivities] = useState<TeamActivity[]>([]);
   const [initializing, setInitializing] = useState(false);
@@ -120,6 +134,16 @@ export default function App() {
   const [previousTab, setPreviousTab] = useState<Exclude<ActiveTab, 'create'>>('overview');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [editingTask, setEditingTask] = useState<CosplayTask | null>(null);
+  const [prefillClient, setPrefillClient] = useState<{
+    name: string;
+    headSize?: string;
+    skinType?: string;
+    lensNotes?: string;
+  } | null>(null);
+  const [messageModal, setMessageModal] = useState<{
+    task: CosplayTask;
+    initialTab: OrderMessageTemplateKey;
+  } | null>(null);
   const [wizardPresetCategory, setWizardPresetCategory] = useState<TaskCategory>('style_wig');
   const [pendingEventFormType, setPendingEventFormType] = useState<EventType | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -159,9 +183,12 @@ export default function App() {
         setMembers([]);
         setTasks([]);
         setEvents([]);
+        setClients([]);
         setReferences([]);
         setActivities([]);
         setInspectedImage(null);
+        setPrefillClient(null);
+        setMessageModal(null);
       }
     });
     return unsub;
@@ -370,6 +397,27 @@ export default function App() {
       }
     );
 
+    const clientsPath = `workspaces/${activeWorkspaceId}/clients`;
+    const unsubClients = onSnapshot(
+      query(
+        collection(db, 'workspaces', activeWorkspaceId, 'clients'),
+        orderBy('name', 'asc'),
+        limit(200)
+      ),
+      (snap) => {
+        setClients(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StudioClient, 'id'>) }))
+        );
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, clientsPath);
+        } catch (err) {
+          setFatalError(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+    );
+
     return () => {
       unsubWs();
       unsubMembers();
@@ -377,6 +425,7 @@ export default function App() {
       unsubEvents();
       unsubRefs();
       unsubActivities();
+      unsubClients();
     };
   }, [authReady, uid, activeWorkspaceId]);
 
@@ -419,11 +468,21 @@ export default function App() {
 
   const isWorkspaceOwner = activeWorkspace?.ownerId === user?.uid;
 
-  const openCreateWizard = (presetCategory?: TaskCategory, taskToEdit?: CosplayTask | null) => {
+  const openCreateWizard = (
+    presetCategory?: TaskCategory,
+    taskToEdit?: CosplayTask | null,
+    clientPrefill?: {
+      name: string;
+      headSize?: string;
+      skinType?: string;
+      lensNotes?: string;
+    } | null
+  ) => {
     if (activeTab !== 'create') {
       setPreviousTab(activeTab);
     }
     setEditingTask(taskToEdit || null);
+    setPrefillClient(taskToEdit ? null : clientPrefill || null);
     setWizardPresetCategory(taskToEdit?.category || presetCategory || 'style_wig');
     setSelectedTaskId(null);
     setActiveTab('create');
@@ -501,6 +560,7 @@ export default function App() {
       showToast('Đã tạo đơn mới thành công.');
     }
     setEditingTask(null);
+    setPrefillClient(null);
     setActiveTab(previousTab === 'completed' ? 'tasks' : previousTab);
   };
 
@@ -607,6 +667,64 @@ export default function App() {
       setInspectedImage(null);
     }
     showToast('Đã xóa ảnh mẫu.');
+  };
+
+  const handleDuplicateTask = async (task: CosplayTask) => {
+    if (!activeWorkspaceId) return;
+    const parsedMs = new Date(task.deadline).getTime();
+    let nextDeadline: string;
+    if (!Number.isNaN(parsedMs) && parsedMs > Date.now()) {
+      nextDeadline = toLocalDateTimeInput(new Date(parsedMs + 24 * 3_600_000));
+    } else {
+      const tomorrow = new Date(Date.now() + 24 * 3_600_000);
+      tomorrow.setHours(18, 0, 0, 0);
+      nextDeadline = toLocalDateTimeInput(tomorrow);
+    }
+
+    const baseTitle = task.title.replace(/\s*\(Bản sao\)$/i, '').slice(0, 128);
+    const newId = await createTask(activeWorkspaceId, user, {
+      title: `${baseTitle} (Bản sao)`,
+      characterName: task.characterName,
+      seriesName: task.seriesName,
+      category: task.category,
+      status: 'todo',
+      priority: task.priority,
+      deadline: nextDeadline,
+      reminderHoursBefore: task.reminderHoursBefore,
+      clientName: task.clientName,
+      wigSpecs: task.wigSpecs,
+      makeupSpecs: task.makeupSpecs || '',
+      notes: task.notes,
+      estimatedMinutes: task.estimatedMinutes,
+      price: task.price,
+      deposit: 0,
+      paymentStatus: task.price > 0 ? 'unpaid' : 'unbilled',
+      paymentNote: '',
+      checklist: (task.checklist || []).map((item, idx) => ({
+        id: `dup_${Date.now().toString(36)}_${idx}`,
+        text: item.text,
+        done: false,
+      })),
+      assigneeUid: task.assigneeUid || user.uid,
+      assigneeName: task.assigneeName || profile?.displayName || user.displayName || '',
+      coverImage: task.coverImage.startsWith('http') ? task.coverImage : '',
+    });
+
+    setSelectedTaskId(newId);
+    showToast('Đã nhân bản đơn — bạn có thể chỉnh nhanh ngày/nhân vật!');
+  };
+
+  const handleDeleteTask = async (task: CosplayTask) => {
+    if (!activeWorkspaceId) return;
+    const localCoverId = extractLocalImageId(task.coverImage);
+    await deleteTask(activeWorkspaceId, task.id);
+    if (localCoverId) {
+      await deleteLocalImageFromVault(localCoverId);
+    }
+    if (selectedTaskId === task.id) {
+      setSelectedTaskId(null);
+    }
+    showToast(`Đã xóa đơn "${task.title}".`);
   };
 
   const currentNavTitle =
@@ -761,6 +879,15 @@ export default function App() {
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setActiveTab('clients')}
+              aria-label="Sổ khách quen"
+              className="md:hidden min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+            >
+              <BookUser className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('gallery')}
               aria-label="Kho ảnh mẫu"
               className="md:hidden min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
@@ -839,9 +966,13 @@ export default function App() {
             <TasksBoardView
               tasks={tasks}
               nowMs={nowMs}
+              currentUserUid={user.uid}
+              isOwner={isWorkspaceOwner}
               onCreateTask={(cat) => openCreateWizard(cat)}
               onSelectTask={(t) => setSelectedTaskId(t.id)}
               onQuickStatusChange={handleQuickStatusChange}
+              onDuplicateTask={handleDuplicateTask}
+              onDeleteTask={handleDeleteTask}
               onOpenCompleted={() => setActiveTab('completed')}
             />
           )}
@@ -876,9 +1007,17 @@ export default function App() {
 
           {activeTab === 'create' && (
             <CreateOrderWizard
-              key={editingTask ? editingTask.id : `new-${wizardPresetCategory}`}
+              key={
+                editingTask
+                  ? editingTask.id
+                  : prefillClient
+                  ? `new-${prefillClient.name}-${wizardPresetCategory}`
+                  : `new-${wizardPresetCategory}`
+              }
               initialTask={editingTask}
               defaultCategory={wizardPresetCategory}
+              clients={clients}
+              prefillClient={editingTask ? null : prefillClient}
               members={members}
               currentUserUid={user.uid}
               currentUserName={profile?.displayName || user.displayName || 'Stylist'}
@@ -886,10 +1025,12 @@ export default function App() {
               onUploadCoverToLocal={handleUploadCoverToLocal}
               onCancel={() => {
                 setEditingTask(null);
+                setPrefillClient(null);
                 setActiveTab(previousTab);
               }}
               onSwitchToEvents={() => {
                 setEditingTask(null);
+                setPrefillClient(null);
                 openEventCreator('fes');
               }}
               onSubmit={handleSaveTask}
@@ -899,11 +1040,42 @@ export default function App() {
           {activeTab === 'completed' && (
             <CompletedOrdersView
               tasks={tasks}
+              currentUserUid={user.uid}
+              isOwner={isWorkspaceOwner}
               onSelectTask={(t) => setSelectedTaskId(t.id)}
               onConfirmPayment={handleConfirmPayment}
               onReopenTask={async (task) => {
                 await handleQuickStatusChange(task, 'in_progress');
               }}
+              onDuplicateTask={handleDuplicateTask}
+              onOpenMessageTemplates={(t, tab) =>
+                setMessageModal({ task: t, initialTab: tab || 'final_payment' })
+              }
+              onDeleteTask={handleDeleteTask}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'clients' && (
+            <ClientsView
+              clients={clients}
+              tasks={tasks}
+              currentUserUid={user.uid}
+              isOwner={isWorkspaceOwner}
+              onCreateClient={async (input) => {
+                if (!activeWorkspaceId) return;
+                await createClient(activeWorkspaceId, user, input);
+              }}
+              onUpdateClient={async (clientId, updates) => {
+                if (!activeWorkspaceId) return;
+                await updateClientFields(activeWorkspaceId, clientId, updates);
+              }}
+              onDeleteClient={async (clientId) => {
+                if (!activeWorkspaceId) return;
+                await deleteClient(activeWorkspaceId, clientId);
+              }}
+              onSelectTask={(t) => setSelectedTaskId(t.id)}
+              onCreateOrderForClient={(client) => openCreateWizard('style_wig', null, client)}
               onToast={showToast}
             />
           )}
@@ -912,7 +1084,10 @@ export default function App() {
             <DeadlinesView
               tasks={tasks}
               nowMs={nowMs}
+              currentUserUid={user.uid}
+              isOwner={isWorkspaceOwner}
               onSelectTask={(t) => setSelectedTaskId(t.id)}
+              onDeleteTask={handleDeleteTask}
               onToast={showToast}
             />
           )}
@@ -1043,10 +1218,14 @@ export default function App() {
           canEditAll={isWorkspaceOwner || selectedTask.createdBy === user.uid}
           onClose={() => setSelectedTaskId(null)}
           onEdit={() => openCreateWizard(selectedTask.category, selectedTask)}
+          onDuplicate={async () => {
+            await handleDuplicateTask(selectedTask);
+          }}
+          onOpenMessageTemplates={(tab) =>
+            setMessageModal({ task: selectedTask, initialTab: tab || 'confirm_order' })
+          }
           onDelete={async () => {
-            if (!activeWorkspaceId) return;
-            await deleteTask(activeWorkspaceId, selectedTask.id);
-            showToast('Đã xóa công việc.');
+            await handleDeleteTask(selectedTask);
           }}
           onUpdateStatus={async (st) => {
             await handleQuickStatusChange(selectedTask, st);
@@ -1104,6 +1283,22 @@ export default function App() {
           }}
           onDeleteReference={handleDeleteReference}
           onInspectImage={(img) => setInspectedImage(img)}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Message Templates & VietQR Modal */}
+      {messageModal && (
+        <MessageTemplatesModal
+          task={messageModal.task}
+          profile={profile}
+          initialTab={messageModal.initialTab}
+          onClose={() => setMessageModal(null)}
+          onOpenSettings={() => {
+            setMessageModal(null);
+            setSelectedTaskId(null);
+            setActiveTab('reminders');
+          }}
           onToast={showToast}
         />
       )}

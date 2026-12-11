@@ -8,12 +8,15 @@ import {
   HardDrive,
   LogOut,
   Moon,
+  QrCode,
+  Save,
   Share,
   Smartphone,
   Sun,
   Upload,
 } from 'lucide-react';
 import type { CosplayTask, UserProfile } from '../types';
+import { VIETQR_BANKS } from '../types';
 import {
   exportLocalImagesBackup,
   formatBytesVN,
@@ -22,7 +25,7 @@ import {
   subscribeLocalVault,
   type LocalVaultStats,
 } from '../lib/localImageVault';
-import { formatDateTimeVN, getCountdown } from '../lib/utils';
+import { buildVietQRUrl, formatDateTimeVN, getCountdown } from '../lib/utils';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface RemindersSettingsViewProps {
@@ -35,7 +38,19 @@ interface RemindersSettingsViewProps {
   onRequestPermission: () => Promise<NotificationPermission | 'unsupported'>;
   onSendTestNotification: () => Promise<boolean>;
   onUpdatePrefs: (
-    updates: Partial<Pick<UserProfile, 'notifyBeforeHours' | 'enableBrowserAlerts' | 'theme'>>
+    updates: Partial<
+      Pick<
+        UserProfile,
+        | 'notifyBeforeHours'
+        | 'enableBrowserAlerts'
+        | 'theme'
+        | 'bankId'
+        | 'bankAccount'
+        | 'bankOwner'
+        | 'studioDisplayName'
+        | 'confirmTemplateNote'
+      >
+    >
   ) => Promise<void>;
   onSelectTask: (task: CosplayTask) => void;
   onSignOut: () => Promise<void>;
@@ -60,6 +75,32 @@ export const RemindersSettingsView: React.FC<RemindersSettingsViewProps> = ({
   const [vaultStats, setVaultStats] = useState<LocalVaultStats>({ count: 0, totalBytes: 0 });
   const [busyTransfer, setBusyTransfer] = useState(false);
   const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Payment / VietQR & Message Template preferences
+  const [studioDisplayName, setStudioDisplayName] = useState(profile?.studioDisplayName || '');
+  const [bankId, setBankId] = useState(profile?.bankId || '');
+  const [bankAccount, setBankAccount] = useState(profile?.bankAccount || '');
+  const [bankOwner, setBankOwner] = useState(profile?.bankOwner || '');
+  const [confirmTemplateNote, setConfirmTemplateNote] = useState(
+    profile?.confirmTemplateNote || ''
+  );
+  const [savingBank, setSavingBank] = useState(false);
+
+  useEffect(() => {
+    setStudioDisplayName(profile?.studioDisplayName || '');
+    setBankId(profile?.bankId || '');
+    setBankAccount(profile?.bankAccount || '');
+    setBankOwner(profile?.bankOwner || '');
+    setConfirmTemplateNote(profile?.confirmTemplateNote || '');
+  }, [
+    profile?.studioDisplayName,
+    profile?.bankId,
+    profile?.bankAccount,
+    profile?.bankOwner,
+    profile?.confirmTemplateNote,
+  ]);
+
+  const previewQrUrl = buildVietQRUrl(bankId, bankAccount, bankOwner, 200000, 'Coc don Cosplay');
 
   useEffect(() => {
     const refresh = () => {
@@ -144,6 +185,155 @@ export const RemindersSettingsView: React.FC<RemindersSettingsViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Bank / VietQR & Message Template Settings */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setSavingBank(true);
+          try {
+            await onUpdatePrefs({
+              studioDisplayName: studioDisplayName.trim(),
+              bankId: bankId.trim(),
+              bankAccount: bankAccount.trim(),
+              bankOwner: bankOwner.trim(),
+              confirmTemplateNote: confirmTemplateNote.trim(),
+            });
+            onToast('Đã lưu thông tin chuyển khoản VietQR & mẫu tin nhắn!');
+          } finally {
+            setSavingBank(false);
+          }
+        }}
+        className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
+              Thông tin chuyển khoản (VietQR) &amp; Mẫu tin nhắn chốt đơn
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+              Lưu 1 lần duy nhất (chỉ riêng bạn thấy) để tự động chèn STK và tạo mã QR chuyển khoản trong 1 giây mỗi khi gửi tin chốt đơn / nhắc cọc cho khách.
+            </p>
+          </div>
+          <button
+            type="submit"
+            disabled={savingBank}
+            className="min-h-[38px] px-4 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{savingBank ? 'Đang lưu...' : 'Lưu thông tin QR'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-8 space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                  Tên shop / Stylist ký tên trong tin nhắn
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={studioDisplayName}
+                  onChange={(e) => setStudioDisplayName(e.target.value)}
+                  placeholder="VD: Kumo Atelier / Tiệm Wig Nhà Mây"
+                  className="w-full min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 text-xs text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                  Ngân hàng nhận tiền
+                </label>
+                <select
+                  value={bankId}
+                  onChange={(e) => setBankId(e.target.value)}
+                  className="w-full min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 text-xs text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="">— Chọn ngân hàng —</option>
+                  {VIETQR_BANKS.map((b) => (
+                    <option key={b.code} value={b.code}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                  Số tài khoản / SĐT MoMo
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={bankAccount}
+                  onChange={(e) => setBankAccount(e.target.value)}
+                  placeholder="VD: 0123456789"
+                  className="w-full min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                  Tên chủ tài khoản (không dấu)
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={bankOwner}
+                  onChange={(e) => setBankOwner(e.target.value)}
+                  placeholder="VD: NGUYEN THANH HAU"
+                  className="w-full min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 text-xs uppercase text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                Lưu ý mặc định cuối tin nhắn chốt đơn (tùy chọn)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={confirmTemplateNote}
+                onChange={(e) => setConfirmTemplateNote(e.target.value)}
+                placeholder="VD: Lưu ý: Đơn đã cọc vui lòng không hủy sát ngày Fes, gửi wig trước hạn 3 ngày giúp mình nha!"
+                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 p-3 text-xs text-zinc-900 dark:text-zinc-100 resize-y"
+              />
+            </div>
+          </div>
+
+          <div className="lg:col-span-4 rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60 p-4 flex flex-col items-center justify-center text-center min-h-[190px]">
+            {previewQrUrl ? (
+              <>
+                <div className="w-36 h-36 rounded-xl bg-white p-1.5 border border-zinc-200 overflow-hidden">
+                  <img
+                    src={previewQrUrl}
+                    alt="Xem trước mã VietQR"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <p className="mt-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  Xem trước QR mẫu (200.000đ)
+                </p>
+              </>
+            ) : (
+              <div className="space-y-1.5 px-2">
+                <QrCode className="w-7 h-7 text-zinc-400 mx-auto" />
+                <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  {bankId === 'MOMO'
+                    ? 'MoMo sẽ hiển thị SĐT trực tiếp trong mẫu tin nhắn'
+                    : 'Chọn ngân hàng & nhập STK để xem trước mã VietQR'}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </form>
 
       {/* Notification & iPhone Icon Badge Settings */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

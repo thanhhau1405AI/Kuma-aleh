@@ -22,6 +22,7 @@ import type {
   ChecklistItem,
   CosplayTask,
   PaymentStatus,
+  StudioClient,
   TaskCategory,
   TaskPriority,
   TaskStatus,
@@ -49,6 +50,13 @@ import { SafeImage } from './SafeImage';
 interface CreateOrderWizardProps {
   initialTask?: CosplayTask | null;
   defaultCategory?: TaskCategory;
+  clients?: StudioClient[];
+  prefillClient?: {
+    name: string;
+    headSize?: string;
+    skinType?: string;
+    lensNotes?: string;
+  } | null;
   members: WorkspaceMember[];
   currentUserUid: string;
   currentUserName: string;
@@ -75,6 +83,8 @@ const SERVICE_OPTIONS: {
 export const CreateOrderWizard: React.FC<CreateOrderWizardProps> = ({
   initialTask,
   defaultCategory = 'style_wig',
+  clients = [],
+  prefillClient = null,
   members,
   currentUserUid,
   currentUserName,
@@ -94,13 +104,26 @@ export const CreateOrderWizard: React.FC<CreateOrderWizardProps> = ({
   const [title, setTitle] = useState(initialTask?.title || '');
   const [characterName, setCharacterName] = useState(initialTask?.characterName || '');
   const [seriesName, setSeriesName] = useState(initialTask?.seriesName || '');
-  const [clientName, setClientName] = useState(initialTask?.clientName || '');
+  const [clientName, setClientName] = useState(
+    initialTask?.clientName || prefillClient?.name || ''
+  );
   const [deadline, setDeadline] = useState(initialTask?.deadline || defaultDeadline);
   const [assigneeUid, setAssigneeUid] = useState(initialTask?.assigneeUid || currentUserUid);
 
   // Step 2: Wig / Makeup specs & notes
-  const [wigSpecs, setWigSpecs] = useState(initialTask?.wigSpecs || '');
-  const [makeupSpecs, setMakeupSpecs] = useState(initialTask?.makeupSpecs || '');
+  const [wigSpecs, setWigSpecs] = useState(
+    initialTask?.wigSpecs ||
+      (prefillClient?.headSize ? `Vòng đầu ${prefillClient.headSize}` : '')
+  );
+  const [makeupSpecs, setMakeupSpecs] = useState(
+    initialTask?.makeupSpecs ||
+      [
+        prefillClient?.skinType ? `Da: ${prefillClient.skinType}` : '',
+        prefillClient?.lensNotes ? `Lens: ${prefillClient.lensNotes}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+  );
   const [notes, setNotes] = useState(initialTask?.notes || '');
   const [priority, setPriority] = useState<TaskPriority>(initialTask?.priority || 'high');
   const [reminderHoursBefore, setReminderHoursBefore] = useState(
@@ -474,6 +497,52 @@ export const CreateOrderWizard: React.FC<CreateOrderWizardProps> = ({
                     placeholder="VD: Khánh Linh / Cá nhân"
                     className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-600/30"
                   />
+                  {clients.length > 0 && (
+                    <select
+                      aria-label="Chọn nhanh từ Sổ khách quen"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const selected = clients.find((c) => c.id === e.target.value);
+                        if (!selected) return;
+                        setClientName(selected.name);
+                        if (selected.headSize) {
+                          const headTag = `Vòng đầu ${selected.headSize}`;
+                          setWigSpecs((prev) =>
+                            prev.toLowerCase().includes(selected.headSize.toLowerCase())
+                              ? prev
+                              : prev.trim()
+                              ? `${prev.trim()}, ${headTag}`
+                              : headTag
+                          );
+                        }
+                        const mkParts = [
+                          selected.skinType ? `Da: ${selected.skinType}` : '',
+                          selected.lensNotes ? `Lens: ${selected.lensNotes}` : '',
+                        ].filter(Boolean);
+                        if (mkParts.length > 0) {
+                          const mkAdd = mkParts.join(' · ');
+                          setMakeupSpecs((prev) =>
+                            prev.toLowerCase().includes(mkParts[0].toLowerCase())
+                              ? prev
+                              : prev.trim()
+                              ? `${prev.trim()} · ${mkAdd}`
+                              : mkAdd
+                          );
+                        }
+                        e.target.value = '';
+                      }}
+                      className="mt-1.5 w-full min-h-[34px] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2.5 text-[11px] text-indigo-700 dark:text-indigo-300 font-medium cursor-pointer"
+                    >
+                      <option value="">Chọn nhanh từ Sổ khách quen ({clients.length})...</option>
+                      {clients.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {c.headSize ? ` · Đầu ${c.headSize}` : ''}
+                          {c.skinType ? ` · ${c.skinType}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
 

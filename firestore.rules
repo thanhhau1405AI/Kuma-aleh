@@ -55,7 +55,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'displayName', 'email', 'photoURL', 'activeWorkspaceId',
-          'notifyBeforeHours', 'enableBrowserAlerts', 'theme', 'createdAt', 'updatedAt'
+          'notifyBeforeHours', 'enableBrowserAlerts', 'theme',
+          'bankId', 'bankAccount', 'bankOwner', 'studioDisplayName', 'confirmTemplateNote',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == request.auth.uid
@@ -66,6 +68,11 @@ service cloud.firestore {
         && data.notifyBeforeHours is number && data.notifyBeforeHours >= 1 && data.notifyBeforeHours <= 168
         && data.enableBrowserAlerts is bool
         && data.theme in ['light', 'dark']
+        && (!('bankId' in data) || (data.bankId is string && data.bankId.size() <= 32))
+        && (!('bankAccount' in data) || (data.bankAccount is string && data.bankAccount.size() <= 40))
+        && (!('bankOwner' in data) || (data.bankOwner is string && data.bankOwner.size() <= 80))
+        && (!('studioDisplayName' in data) || (data.studioDisplayName is string && data.studioDisplayName.size() <= 80))
+        && (!('confirmTemplateNote' in data) || (data.confirmTemplateNote is string && data.confirmTemplateNote.size() <= 400))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -275,6 +282,29 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidClient(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'name', 'socialLink', 'phone', 'headSize',
+          'skinType', 'lensNotes', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'name', 'socialLink', 'phone', 'headSize',
+          'skinType', 'lensNotes', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.workspaceId)
+        && data.workspaceId == workspaceId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.socialLink is string && data.socialLink.size() <= 300
+        && data.phone is string && data.phone.size() <= 30
+        && data.headSize is string && data.headSize.size() <= 60
+        && data.skinType is string && data.skinType.size() <= 100
+        && data.lensNotes is string && data.lensNotes.size() <= 160
+        && data.notes is string && data.notes.size() <= 1000
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection: /users/{userId} (PII Isolated) ---
     match /users/{userId} {
       allow get: if isValidId(userId) && isVerifiedOwner(userId);
@@ -292,7 +322,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'email', 'photoURL', 'activeWorkspaceId',
-          'notifyBeforeHours', 'enableBrowserAlerts', 'theme', 'updatedAt'
+          'notifyBeforeHours', 'enableBrowserAlerts', 'theme',
+          'bankId', 'bankAccount', 'bankOwner', 'studioDisplayName', 'confirmTemplateNote',
+          'updatedAt'
         ]);
       allow delete: if false;
 
@@ -545,6 +577,50 @@ service cloud.firestore {
         allow delete: if isVerifiedUser()
           && isValidId(workspaceId)
           && isValidId(eventId)
+          && isWorkspaceMember(workspaceId)
+          && (isWorkspaceOwner(workspaceId) || existing().createdBy == request.auth.uid);
+      }
+
+      // Subcollection: /workspaces/{workspaceId}/clients/{clientId} (Returning Clients Notebook)
+      match /clients/{clientId} {
+        allow get: if isValidId(workspaceId) && isValidId(clientId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(clientId)
+          && isValidClient(incoming(), workspaceId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isWorkspaceMember(workspaceId);
+        allow update: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(clientId)
+          && isValidClient(incoming(), workspaceId)
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isWorkspaceMember(workspaceId)
+          && (
+            // Tier 1: Workspace owner or client record creator updates all mutable fields
+            (
+              (isWorkspaceOwner(workspaceId) || existing().createdBy == request.auth.uid)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'socialLink', 'phone', 'headSize', 'skinType', 'lensNotes', 'notes', 'updatedAt'
+              ])
+            )
+            ||
+            // Tier 2: Workspace member updates fitting & styling notes
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'headSize', 'skinType', 'lensNotes', 'notes', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(clientId)
           && isWorkspaceMember(workspaceId)
           && (isWorkspaceOwner(workspaceId) || existing().createdBy == request.auth.uid);
       }
