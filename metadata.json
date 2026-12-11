@@ -1,0 +1,6 @@
+{
+  "name": "Kumo Atelier — Quản lý Style Wig & Cosplay",
+  "description": "Ứng dụng quản lý công việc style wig, lịch cosplay, đếm ngược deadline, lưu ảnh mẫu và chia sẻ tiến độ nhóm trên máy tính và iPhone.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

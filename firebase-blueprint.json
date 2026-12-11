@@ -1,0 +1,602 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile and notification/appearance preferences (PII-isolated to owner).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "activeWorkspaceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "notifyBeforeHours": {
+          "type": "number",
+          "description": "Default reminder lead time in hours (1-168)."
+        },
+        "enableBrowserAlerts": {
+          "type": "boolean"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "activeWorkspaceId", "notifyBeforeHours", "enableBrowserAlerts", "theme", "createdAt", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Per-user pointer index to workspaces the user belongs to.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "stylist", "member"]
+        },
+        "isPersonal": {
+          "type": "boolean"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "workspaceName", "inviteCode", "role", "isPersonal", "joinedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Personal or team cosplay/wig studio workspace.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "isPersonal": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "description", "ownerId", "inviteCode", "isPersonal", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Authoritative team member record inside a workspace (PII-free).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "stylist", "member"]
+        },
+        "specialty": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "photoURL", "role", "specialty", "inviteCode", "joinedAt"]
+    },
+    "WorkspaceInvite": {
+      "title": "WorkspaceInvite",
+      "description": "Exact-code invite lookup document for joining a team workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "workspaceName", "createdBy", "active", "createdAt"]
+    },
+    "CosplayTask": {
+      "title": "CosplayTask",
+      "description": "Wig styling or cosplay production task with deadline, checklist, specs, and time tracking.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "characterName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "seriesName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "enum": ["style_wig", "makeup_test", "wig_makeup", "costume", "prop", "photoshoot", "other"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["todo", "in_progress", "review", "done", "archived"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "urgent"]
+        },
+        "deadline": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 40,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}"
+        },
+        "reminderHoursBefore": {
+          "type": "number"
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "wigSpecs": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "makeupSpecs": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2500
+        },
+        "estimatedMinutes": {
+          "type": "number"
+        },
+        "trackedMinutes": {
+          "type": "number"
+        },
+        "price": {
+          "type": "number"
+        },
+        "deposit": {
+          "type": "number"
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["unbilled", "unpaid", "deposit", "paid", "free"]
+        },
+        "paymentNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "paymentConfirmedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "checklist": {
+          "type": "array",
+          "description": "Bounded up to 20 checklist items ({id, text, done})."
+        },
+        "assigneeUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "assigneeName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "coverImage": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "refCount": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "title",
+        "characterName",
+        "seriesName",
+        "category",
+        "status",
+        "priority",
+        "deadline",
+        "reminderHoursBefore",
+        "clientName",
+        "wigSpecs",
+        "notes",
+        "estimatedMinutes",
+        "trackedMinutes",
+        "price",
+        "deposit",
+        "checklist",
+        "assigneeUid",
+        "assigneeName",
+        "coverImage",
+        "refCount",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReferenceImage": {
+      "title": "ReferenceImage",
+      "description": "Stored cosplay/wig reference photo or WIP check stored separately from task docs.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "taskTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "characterName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["reference", "wip", "final"]
+        },
+        "imageData": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 140000
+        },
+        "storageProvider": {
+          "type": "string",
+          "enum": ["google_drive", "firestore", "url"]
+        },
+        "driveFileId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "driveFileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "uploadedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploadedByName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "taskId", "taskTitle", "characterName", "caption", "kind", "imageData", "uploadedBy", "uploadedByName", "createdAt"]
+    },
+    "TeamActivity": {
+      "title": "TeamActivity",
+      "description": "Immutable live team progress log entry.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "taskTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "taskId", "taskTitle", "actorUid", "actorName", "action", "createdAt"]
+    },
+    "CosplayEvent": {
+      "title": "CosplayEvent",
+      "description": "Personal Fes attendance, photoshoot schedule, meetup, or event-day note kept separate from client work orders.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["fes", "shoot", "meetup", "note_day"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "eventDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "endDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "characterName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "seriesName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "roleOrPlan": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "companions": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "dayNote": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["planned", "confirmed", "done", "cancelled"]
+        },
+        "reminderHoursBefore": {
+          "type": "number"
+        },
+        "packingChecklist": {
+          "type": "array",
+          "description": "Bounded up to 20 packing checklist items ({id, text, done})."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "eventType",
+        "title",
+        "eventDate",
+        "endDate",
+        "startTime",
+        "location",
+        "characterName",
+        "seriesName",
+        "roleOrPlan",
+        "companions",
+        "dayNote",
+        "status",
+        "reminderHoursBefore",
+        "packingChecklist",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile & notification preferences (strictly owner-only)."
+    },
+    "/users/{userId}/memberships/{workspaceId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "User's personal index of workspaces they own or have joined."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Personal or collaborative cosplay/wig studio workspace."
+    },
+    "/workspaces/{workspaceId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Master Gate membership subcollection for workspace access control."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/WorkspaceInvite" },
+      "description": "Exact-code invite lookup doc (get only, no list)."
+    },
+    "/workspaces/{workspaceId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/CosplayTask" },
+      "description": "Cosplay and wig styling work orders with deadlines, notes, checklists, and billing."
+    },
+    "/workspaces/{workspaceId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/CosplayEvent" },
+      "description": "Personal Fes attendance, photoshoot schedules, and event-day notes."
+    },
+    "/workspaces/{workspaceId}/references/{refId}": {
+      "schema": { "$ref": "#/entities/ReferenceImage" },
+      "description": "Reference moodboard photos and WIP shots stored independently from tasks."
+    },
+    "/workspaces/{workspaceId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/TeamActivity" },
+      "description": "Immutable team progress log."
+    }
+  }
+}
